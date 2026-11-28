@@ -217,6 +217,29 @@ async function billingInstallResource() {
     })
     if (!response.ok) return fallback
     const releases = await response.json()
+    if (process.platform === 'linux') {
+      if (process.arch !== 'x64') return fallback
+      const linuxReleases = (Array.isArray(releases) ? releases : []).flatMap((release) => {
+        if (release?.draft || release?.prerelease || !Array.isArray(release.assets)) return []
+        const appImage = release.assets.find((asset) => /^OverHead-(\d+\.\d+\.\d+)-x86_64\.AppImage$/i.test(asset?.name || '') && Number(asset.size) > 0)
+        const hasLinuxFeed = release.assets.some((asset) => asset?.name === 'latest-linux.yml' && Number(asset.size) > 0)
+        const hasChecksumManifest = release.assets.some((asset) => asset?.name === 'SHA256SUMS.txt' && Number(asset.size) > 0)
+        const isLinuxRelease = /overhead linux/i.test(release.name || '') || release.tag_name === 'overhead-linux-latest'
+        if (!appImage || !hasLinuxFeed || !hasChecksumManifest || !isLinuxRelease) return []
+        const parsedVersion = String(appImage.name).match(/^OverHead-(\d+\.\d+\.\d+)-x86_64\.AppImage$/i)?.[1] || ''
+        return parsedVersion ? [{ release, appImage, parsedVersion }] : []
+      }).sort((left, right) => {
+        const a = left.parsedVersion.split('.').map(Number)
+        const b = right.parsedVersion.split('.').map(Number)
+        return b[0] - a[0] || b[1] - a[1] || b[2] - a[2]
+      })
+      const candidate = linuxReleases[0]
+      if (!candidate) return fallback
+      let releaseUrl
+      try { releaseUrl = new URL(candidate.release.html_url) } catch { return fallback }
+      if (releaseUrl.protocol !== 'https:' || releaseUrl.hostname !== 'github.com' || !/^\/ghostventure\/GhostVenture-Projects\/releases\//i.test(releaseUrl.pathname)) return fallback
+      return { url: releaseUrl.toString(), name: `${candidate.release.name || 'OverHead Linux'} (${candidate.appImage.name}, Linux x64)` }
+    }
     if (process.platform === 'win32') {
       const installManager = releases.find((release) => !release.draft && !release.prerelease && /overhead install manager/i.test(release.name || '')
         && release.assets?.some((asset) => /^OverHead-Install-Manager\.exe$/i.test(asset.name)))
@@ -247,17 +270,29 @@ async function billingInstallResource() {
 
 async function offerBillingRepair(problems) {
   const resource = await billingInstallResource()
+  const linuxUpdateReady = process.platform === 'linux' && updateState.status === 'downloaded'
+  const linuxUpdateDownloading = process.platform === 'linux' && updateState.status === 'downloading'
+  const buttons = linuxUpdateReady
+    ? ['Install Linux repair update', 'Open Linux release page', 'Cancel']
+    : ['Open GitHub repair resource', 'Cancel']
+  const detail = [
+    `The manager checked GitHub for a compatible repair resource. Found: ${resource.name}.`,
+    `Missing: ${problems.join(', ')}. OBS is bundled with OverHead, so a Linux repair installs the complete verified application package.`,
+    linuxUpdateReady ? 'A verified Linux update is downloaded and ready to install.' : '',
+    linuxUpdateDownloading ? 'The Linux update is downloading; install it after the download completes.' : '',
+  ].filter(Boolean).join(' ')
   const choice = await dialog.showMessageBox(mainWindow && !mainWindow.isDestroyed() ? mainWindow : null, {
     type: 'warning',
     title: 'Billing module needs repair',
     message: 'The Billing module is incomplete in this OverHead installation.',
-    detail: `The manager checked GitHub for a compatible OverHead repair resource. Found: ${resource.name}. Missing: ${problems.join(', ')}. OBS is installed as part of OverHead, so this resource repairs the full application bundle.`,
-    buttons: ['Open GitHub repair resource', 'Cancel'],
+    detail,
+    buttons,
     defaultId: 0,
-    cancelId: 1,
+    cancelId: buttons.length - 1,
     noLink: true,
   })
-  if (choice.response === 0) await shell.openExternal(resource.url)
+  if (linuxUpdateReady && choice.response === 0) installDownloadedUpdate()
+  else if (choice.response === (linuxUpdateReady ? 1 : 0)) await shell.openExternal(resource.url)
   return resource
 }
 

@@ -4,6 +4,8 @@ OverHead for Linux opens **Billing & Payments** as a dedicated Electron window f
 
 The module handles the OverHead workspace owner's subscription, tier, licenses, billing profile, and subscription transactions. Quotes, invoices, payment status, and billing work for the business's own customers remain in OverHead's operational workflows. OBS is bundled with the OverHead desktop package rather than installed as a separate module. See [`billing-ownership-and-recovery.md`](billing-ownership-and-recovery.md) for the tier authority and GitHub repair behavior.
 
+On Linux, the manager checks the Billing page, secure bridge, tier policy, and referenced UI assets before opening OBS. If any are missing, it searches GitHub for a Linux x64 release containing the matching AppImage, update feed, and checksum manifest. When an update has already been downloaded and verified, the manager offers to install it; otherwise it opens the compatible Linux release page for repair. This flow builds and installs Linux packages only.
+
 ## Payment flow
 
 - The owner signs in to OverHead, selects Silver, Gold, or Black, enters the billing address, and accepts the recurring billing and cancellation terms.
