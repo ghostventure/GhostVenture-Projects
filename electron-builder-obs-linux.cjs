@@ -4,7 +4,7 @@ module.exports = {
   ...app.build,
   appId: 'com.blacklion.overhead.obs',
   productName: 'OverHead OBS',
-  extraMetadata: { main: 'electron-obs-main.cjs' },
+  extraMetadata: { name: 'overhead-obs', main: 'electron-obs-main.cjs', desktopName: 'com.blacklion.overhead.obs' },
   linux: {
     ...app.build.linux,
     artifactName: 'OBS-${version}-${arch}.${ext}',
