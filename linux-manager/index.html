@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'" />
+    <title>OverHead Manager</title>
+    <link rel="stylesheet" href="manager.css" />
+    <script src="manager.js" defer></script>
+  </head>
+  <body>
+    <main class="shell">
+      <header><div class="mark">OH</div><div><p class="eyebrow">BLACK LION STUDIOS</p><h1>OverHead Manager</h1><p>Install and update OverHead and OBS for Linux.</p></div></header>
+      <section id="banner" role="status" aria-live="polite">Checking installed programs…</section>
+      <div class="products">
+        <article class="product" data-product="desktop"><div class="product-head"><div><p class="eyebrow">BUSINESS OPERATIONS</p><h2>OverHead</h2><p>Customer invoices, quotes, and daily operations.</p></div><span id="desktop-status" class="status">Checking…</span></div><p id="desktop-version" class="version">—</p><div class="actions"><button data-install="desktop">Install / update</button><button class="secondary" data-launch="desktop" disabled>Open OverHead</button><button class="link" data-release="desktop">GitHub release</button></div></article>
+        <article class="product" data-product="obs"><div class="product-head"><div><p class="eyebrow">WORKSPACE BILLING</p><h2>OBS</h2><p>OverHead subscription, tiers, licenses, and billing.</p></div><span id="obs-status" class="status">Checking…</span></div><p id="obs-version" class="version">—</p><div class="actions"><button data-install="obs">Install / update OBS</button><button class="secondary" data-launch="obs" disabled>Open OBS</button><button class="link" data-release="obs">GitHub release</button></div></article>
+      </div>
+      <footer><span id="progress">Ready</span><progress id="progress-bar" max="100" value="0"></progress><span id="install-root"></span></footer>
+    </main>
+  </body>
+</html>

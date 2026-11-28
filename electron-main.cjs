@@ -2,6 +2,7 @@ const { app, BrowserWindow, Menu, Notification, Tray, dialog, ipcMain, safeStora
 const log = require('electron-log/main')
 const { autoUpdater } = require('electron-updater')
 const crypto = require('node:crypto')
+const { spawn } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
 const backend = require('./electron-backend.cjs')
@@ -18,10 +19,10 @@ const iconPath = path.join(__dirname, 'public', process.platform === 'linux' ? '
 const INACTIVITY_LOCK_MS = 30 * 60 * 1000
 const MAX_RECOVERY_RETRIES = 3
 const DEVELOPER_EMAIL = 'solidartentertainment@gmail.com'
-const DEPLOYMENT_MODE = process.env.OVERHEAD_DEPLOYMENT_MODE === 'cylinder' ? 'cylinder' : 'desktop'
+const DEPLOYMENT_MODE = ['cylinder', 'obs'].includes(process.env.OVERHEAD_DEPLOYMENT_MODE) ? process.env.OVERHEAD_DEPLOYMENT_MODE : 'desktop'
 const platformUpdatePath = process.platform === 'linux' ? '/linux' : ''
 const UPDATE_FEED_URL = process.env.OVERHEAD_UPDATE_URL || (process.platform === 'linux' && DEPLOYMENT_MODE !== 'cylinder'
-  ? 'https://github.com/ghostventure/GhostVenture-Projects/releases/download/overhead-linux-latest'
+  ? `https://github.com/ghostventure/GhostVenture-Projects/releases/download/${DEPLOYMENT_MODE === 'obs' ? 'overhead-obs-linux-latest' : 'overhead-linux-latest'}`
   : `https://overhead-office.web.app/updates${DEPLOYMENT_MODE === 'cylinder' ? '/cylinder' : platformUpdatePath}`)
 const GITHUB_RELEASES_API = 'https://api.github.com/repos/ghostventure/GhostVenture-Projects/releases?per_page=100'
 const GITHUB_RELEASES_PAGE = 'https://github.com/ghostventure/GhostVenture-Projects/releases'
@@ -36,7 +37,7 @@ const STARTUP_RECOVERY_HTML = 'data:text/html;charset=utf-8,' + encodeURICompone
 // This desktop console does not need GPU acceleration. Keeping rendering on the
 // CPU avoids a common launch failure on machines with older or unstable drivers.
 app.disableHardwareAcceleration()
-app.setPath('userData', path.join(app.getPath('appData'), DEPLOYMENT_MODE === 'cylinder' ? 'OverHead Cylinder' : 'OverHead'))
+app.setPath('userData', path.join(app.getPath('appData'), DEPLOYMENT_MODE === 'cylinder' ? 'OverHead Cylinder' : DEPLOYMENT_MODE === 'obs' ? 'OverHead OBS' : 'OverHead'))
 const recoveryStatePath = path.join(app.getPath('userData'), 'runtime-recovery.json')
 log.initialize()
 log.transports.file.level = 'info'
@@ -219,14 +220,16 @@ async function billingInstallResource() {
     const releases = await response.json()
     if (process.platform === 'linux') {
       if (process.arch !== 'x64') return fallback
+      const expectedTag = 'overhead-obs-linux-latest'
       const linuxReleases = (Array.isArray(releases) ? releases : []).flatMap((release) => {
         if (release?.draft || release?.prerelease || !Array.isArray(release.assets)) return []
-        const appImage = release.assets.find((asset) => /^OverHead-(\d+\.\d+\.\d+)-x86_64\.AppImage$/i.test(asset?.name || '') && Number(asset.size) > 0)
+        const appImagePattern = /^OBS-(\d+\.\d+\.\d+)-x86_64\.AppImage$/i
+        const appImage = release.assets.find((asset) => appImagePattern.test(asset?.name || '') && Number(asset.size) > 0)
         const hasLinuxFeed = release.assets.some((asset) => asset?.name === 'latest-linux.yml' && Number(asset.size) > 0)
         const hasChecksumManifest = release.assets.some((asset) => asset?.name === 'SHA256SUMS.txt' && Number(asset.size) > 0)
-        const isLinuxRelease = /overhead linux/i.test(release.name || '') || release.tag_name === 'overhead-linux-latest'
+        const isLinuxRelease = /overhead obs linux/i.test(release.name || '') || release.tag_name === expectedTag
         if (!appImage || !hasLinuxFeed || !hasChecksumManifest || !isLinuxRelease) return []
-        const parsedVersion = String(appImage.name).match(/^OverHead-(\d+\.\d+\.\d+)-x86_64\.AppImage$/i)?.[1] || ''
+        const parsedVersion = String(appImage.name).match(appImagePattern)?.[1] || ''
         return parsedVersion ? [{ release, appImage, parsedVersion }] : []
       }).sort((left, right) => {
         const a = left.parsedVersion.split('.').map(Number)
@@ -238,7 +241,7 @@ async function billingInstallResource() {
       let releaseUrl
       try { releaseUrl = new URL(candidate.release.html_url) } catch { return fallback }
       if (releaseUrl.protocol !== 'https:' || releaseUrl.hostname !== 'github.com' || !/^\/ghostventure\/GhostVenture-Projects\/releases\//i.test(releaseUrl.pathname)) return fallback
-      return { url: releaseUrl.toString(), name: `${candidate.release.name || 'OverHead Linux'} (${candidate.appImage.name}, Linux x64)` }
+      return { url: releaseUrl.toString(), name: `${candidate.release.name || 'OverHead OBS Linux'} (${candidate.appImage.name}, Linux x64)` }
     }
     if (process.platform === 'win32') {
       const installManager = releases.find((release) => !release.draft && !release.prerelease && /overhead install manager/i.test(release.name || '')
@@ -266,6 +269,34 @@ async function billingInstallResource() {
     log.warn('OverHead checked GitHub for Billing repair resources but could not reach the release API', error)
     return fallback
   }
+}
+
+async function openStandaloneObs() {
+  const installRoot = path.join(app.getPath('home'), '.local', 'opt', 'overhead')
+  const obsAppImage = path.join(installRoot, 'OBS.AppImage')
+  if (fs.existsSync(obsAppImage)) {
+    const child = spawn(obsAppImage, [], { detached: true, stdio: 'ignore' })
+    child.once('error', (error) => log.error('Standalone OBS could not be launched', error))
+    child.unref()
+    return { opened: true, standalone: true }
+  }
+  const managerAppImage = path.join(installRoot, 'Manager.AppImage')
+  const managerExecutable = [managerAppImage, path.join(app.getPath('home'), '.local', 'bin', 'overhead-manager'), '/usr/local/bin/overhead-manager', '/usr/bin/overhead-manager'].find((candidate) => fs.existsSync(candidate))
+  if (managerExecutable) {
+    const child = spawn(managerExecutable, ['--install-obs'], { detached: true, stdio: 'ignore' })
+    child.once('error', (error) => log.error('OverHead Manager could not be launched for OBS installation', error))
+    child.unref()
+    return { opened: false, managerOpened: true }
+  }
+  const resource = await billingInstallResource()
+  const choice = await dialog.showMessageBox(mainWindow && !mainWindow.isDestroyed() ? mainWindow : null, {
+    type: 'info', title: 'Install OBS', message: 'The standalone OBS app is not installed.',
+    detail: `The manager checked GitHub. Available Linux repair resource: ${resource.name}. Install the OverHead Manager to install and update OBS independently.`,
+    buttons: ['Open OBS release page', 'Get OverHead Manager', 'Cancel'], defaultId: 1, cancelId: 2, noLink: true,
+  })
+  if (choice.response === 0) await shell.openExternal(resource.url)
+  else if (choice.response === 1) await shell.openExternal('https://overhead-office.web.app/downloads/linux-manager/')
+  return { opened: false, managerMissing: true }
 }
 
 async function offerBillingRepair(problems) {
@@ -297,6 +328,7 @@ async function offerBillingRepair(problems) {
 }
 
 async function createBillingWindow(tier = '') {
+  if (process.platform === 'linux' && DEPLOYMENT_MODE === 'desktop') return openStandaloneObs()
   const requestedTier = ['silver', 'gold', 'black'].includes(String(tier).toLowerCase()) ? String(tier).toLowerCase() : ''
   const query = { module: 'billing', ...(requestedTier ? { tier: requestedTier } : {}) }
   if (billingWindow && !billingWindow.isDestroyed()) {

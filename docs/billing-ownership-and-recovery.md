@@ -18,11 +18,11 @@ Stripe secrets remain server-side. Customer invoice and payment data in OHD is s
 
 ## Installing and recovering OBS
 
-OBS is bundled with the OverHead desktop application; it is not a separate package. The desktop Install Manager installs or updates the OverHead Desktop package, which includes the Billing window, its isolated preload bridge, and the shared tier policy.
+On Linux, OBS is a separate AppImage and Debian package with its own Electron application ID, user-data folder, and GitHub update channel. It opens the Billing window directly and does not require the OverHead OHD application to be installed or running. OHM is a separate Linux Manager package that installs and updates OHD and OBS independently.
 
-When a user opens Workspace Billing, the desktop checks that the app page, referenced JavaScript and CSS bundles, secure Billing bridge, and tier policy are present. If an item is missing on Linux, the manager checks public GitHub releases for an x64 AppImage, the matching `latest-linux.yml` update feed, and a SHA-256 manifest. It offers only a compatible OverHead Linux release page; if the verified Linux update has already downloaded, the user can install that repair directly from the manager. If GitHub cannot be reached or no compatible Linux resource is listed, the general releases page is offered instead. This recovery installs the full Linux OverHead package because OBS is bundled with it.
+When a user opens Workspace Billing in OHD, the app launches the installed standalone OBS AppImage. If OBS is missing, it opens OHM with an OBS install request. OHM looks up the Linux-only release, downloads the standalone AppImage, verifies its GitHub SHA-256 digest, installs it under the user's home directory, creates an application launcher, and opens OBS. OBS independently verifies its Billing page, secure bridge, and tier policy at startup; if its own bundle is incomplete, its updater offers the standalone OBS repair release.
 
-This recovery path does not silently download or replace an installation. The user reviews and launches the repair resource. The GitHub resources are published at <https://github.com/ghostventure/GhostVenture-Projects/releases>.
+No Windows build or installer is part of this workflow. OHD and OBS use separate Linux AppImage and Debian packages; OHM installs the AppImage packages without root access. GitHub release assets are published at <https://github.com/ghostventure/GhostVenture-Projects/releases>.
 
 ## Management approvals
 
@@ -30,4 +30,4 @@ OHD's Accounts area records operational approval requests. An Owner can decide a
 
 ## Local verification status
 
-The Linux manager uses the same signed update feed as the Linux desktop package. A missing OBS bundle triggers a GitHub release check; an update already verified and downloaded by `electron-updater` can be installed after the user confirms. Otherwise the manager opens the compatible Linux release page for a manual package repair. Linux package and installed-device behavior must be verified on Linux; Windows builds are outside this workflow.
+The Linux Manager validates GitHub's SHA-256 asset digest before installing packages. OBS and OHD each use their own Linux update feed. Linux package and installed-device behavior must be verified on Linux; Windows builds are outside this workflow.
