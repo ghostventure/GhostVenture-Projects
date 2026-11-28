@@ -56,7 +56,11 @@ Keep business name, contact details, service area, preferences, and service note
 
 ## Workflows
 
-Use the Workflows area for appointments, approved customer answers, quotes, invoices, and follow-up tasks. Record the customer, timing, amount, notes, and status needed for the handoff. An owner can review protected changes in the approval queue. Create a quote or invoice PDF from its record and inspect it before sending it outside the business.
+Use the Workflows area for appointments, approved customer answers, quotes, client invoices, and follow-up tasks. Record the customer, timing, amount, notes, and status needed for the handoff. Appointment dates use the computer's local time; OverHead does not currently synchronize calendar availability, so confirm the time with the customer before booking. An owner can review protected changes in the approval queue.
+
+After a quote is accepted, assign it to a customer, choose an invoice due date, and use **Create invoice** to make the matching client invoice. OverHead prevents creating a second invoice from the same accepted quote. Review the invoice PDF before sending it to the customer.
+
+The **Client invoices** list shows outstanding balances, recorded payments, and past-due invoices. Use **Record payment received** only after payment has actually been received, and choose cash, check, bank transfer, or card processed outside OverHead. This records a receipt and updates the invoice balance; it does not charge a card or create a payment link. Customer quotes, invoices, and payments belong to OverHead's operational workflows. The workspace owner's OverHead subscription, tier, and licenses are handled separately in **Workspace Billing**.
 
 ## Automations
 

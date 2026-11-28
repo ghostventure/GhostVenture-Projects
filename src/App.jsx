@@ -72,11 +72,11 @@ const sectionFeatures = {
 }
 
 const modules = [
-  { id: 'schedule', label: 'Scheduling', icon: CalendarDays, status: 'Template', owner: 'Front desk', summary: 'Create scheduling work and reminders from the live work queue.' },
-  { id: 'answers', label: 'Customer Answers', icon: MessageSquareText, status: 'Template', owner: 'Support', summary: 'Use this as a repeatable support-response and follow-up standard.' },
-  { id: 'quotes', label: 'Quotes', icon: FileText, status: 'Template', owner: 'Owner', summary: 'Create a reviewable quote workflow and assign the next action.' },
-  { id: 'invoices', label: 'Client Invoices', icon: ReceiptText, status: 'Template', owner: 'Bookkeeper', summary: 'Create customer invoices and track their payment status in the OverHead work queue.' },
-  { id: 'followup', label: 'Follow-up', icon: MailCheck, status: 'Template', owner: 'Owner', summary: 'Create a customer follow-up task with a responsible owner.' },
+  { id: 'schedule', label: 'Scheduling', icon: CalendarDays, status: 'Live records', owner: 'Front desk', summary: 'Schedule appointments, assign customers, and track confirmations and completion.' },
+  { id: 'answers', label: 'Customer Answers', icon: MessageSquareText, status: 'Playbook', owner: 'Support', summary: 'Use approved response and follow-up guidance for common customer requests.' },
+  { id: 'quotes', label: 'Quotes', icon: FileText, status: 'Live records', owner: 'Owner', summary: 'Create customer quotes, record acceptance, and start an invoice from an accepted quote.' },
+  { id: 'invoices', label: 'Client Invoices', icon: ReceiptText, status: 'Live records', owner: 'Bookkeeper', summary: 'Create customer invoices, record payments received, and track the remaining balance.' },
+  { id: 'followup', label: 'Follow-up', icon: MailCheck, status: 'Playbook', owner: 'Owner', summary: 'Create a customer follow-up task with a responsible owner.' },
 ]
 
 const actions = [
@@ -563,6 +563,7 @@ function App() {
                 activeModule={activeModule}
                 selectedModule={selectedModule}
                 setActiveModule={setActiveModule}
+                backendState={backendState}
                 refreshBackend={refreshBackend}
                 setOperationNotice={setOperationNotice}
               />
@@ -1168,11 +1169,14 @@ function OverviewSection({ session, secureView, integrity, backendState, refresh
           ))}
         </div>
       </section>
-      <LiveOperations backendState={backendState} refreshBackend={refreshBackend} setOperationNotice={setOperationNotice} />
-      <OperationalRecords backendState={backendState} refreshBackend={refreshBackend} setOperationNotice={setOperationNotice} />
       <ComplianceBadges />
     </section>
   )
+}
+
+function localDateTimeInputMinimum() {
+  const local = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
+  return local.toISOString().slice(0, 16)
 }
 
 function LiveOperations({ backendState, refreshBackend, setOperationNotice }) {
@@ -1180,28 +1184,282 @@ function LiveOperations({ backendState, refreshBackend, setOperationNotice }) {
   const [draft, setDraft] = useState({ title: '', amount: '', scheduledFor: '', dueDate: '', notes: '', customerId: '' })
   const [error, setError] = useState('')
   const lists = { appointment: backendState.appointments || [], quote: backendState.quotes || [], invoice: backendState.invoices || [] }
+
   async function create() {
+    const amount = Number(draft.amount)
+    if (!draft.title.trim()) return setError('Add a title before saving this record.')
+    if (kind === 'appointment' && !draft.scheduledFor) return setError('Choose the appointment date and time.')
+    if (kind === 'invoice' && !draft.customerId) return setError('Choose a customer for this invoice.')
+    if (kind !== 'appointment' && (!Number.isFinite(amount) || amount <= 0)) return setError('Enter an amount greater than zero.')
     try {
       const api = kind === 'appointment' ? window.overheadBackend.createAppointment : kind === 'quote' ? window.overheadBackend.createQuote : window.overheadBackend.createInvoice
       if (!api) throw new Error('This operational tool is unavailable. Restart OverHead and try again.')
       await api({ title: draft.title, amount: draft.amount, scheduledFor: draft.scheduledFor, dueDate: draft.dueDate, notes: draft.notes, customerId: draft.customerId })
-      setDraft({ title: '', amount: '', scheduledFor: '', dueDate: '', notes: '', customerId: '' }); setError(''); setOperationNotice(`${kind[0].toUpperCase()}${kind.slice(1)} created.`); await refreshBackend()
-    } catch (reason) { setError(userFacingError(reason, `The ${kind} could not be created.`)) }
+      setDraft({ title: '', amount: '', scheduledFor: '', dueDate: '', notes: '', customerId: '' })
+      setError('')
+      setOperationNotice(`${kind[0].toUpperCase()}${kind.slice(1)} created.`)
+      await refreshBackend()
+    } catch (reason) {
+      setError(userFacingError(reason, `The ${kind} could not be created.`))
+    }
   }
-  return <section className="panel action-panel"><div className="section-head"><div><p className="eyebrow">Live operations</p><h2>Create office work</h2></div><span className="record-count">{lists[kind].length} saved</span></div><div className="queue-filters">{['appointment', 'quote', 'invoice'].map((item) => <button className={kind === item ? 'active' : ''} type="button" key={item} onClick={() => setKind(item)}>{item}</button>)}</div><div className="profile-form compact-form"><FormField label="Title" value={draft.title} onChange={(value) => setDraft((current) => ({ ...current, title: value }))} placeholder={kind === 'appointment' ? 'Service appointment' : kind === 'quote' ? 'Service quote' : 'Customer invoice'} /><label>Customer<select value={draft.customerId} onChange={(event) => setDraft((current) => ({ ...current, customerId: event.target.value }))}><option value="">No customer assigned</option>{(backendState.customers || []).map((customer) => <option key={customer.id} value={customer.id}>{customer.business_name || customer.owner_name || customer.email}</option>)}</select></label>{kind === 'appointment' ? <label>Scheduled for<input type="datetime-local" value={draft.scheduledFor} onChange={(event) => setDraft((current) => ({ ...current, scheduledFor: event.target.value }))} /></label> : <><FormField label="Amount" value={draft.amount} onChange={(value) => setDraft((current) => ({ ...current, amount: value }))} placeholder="0.00" />{kind === 'invoice' && <label>Due date<input type="date" value={draft.dueDate} onChange={(event) => setDraft((current) => ({ ...current, dueDate: event.target.value }))} /></label>}</>}<FormField label="Notes" value={draft.notes} onChange={(value) => setDraft((current) => ({ ...current, notes: value }))} placeholder="Optional internal note" /><button className="primary-action" type="button" onClick={create}>Create {kind}</button>{error && <p className="form-error">{error}</p>}</div><div className="task-list">{lists[kind].slice(0, 4).map((item) => <div className="task-row" key={item.id}><strong>{item.title}</strong><span>{item.status}</span><span>{item.scheduled_for || item.due_date || `$${Number(item.amount || 0).toFixed(2)}`}</span></div>)}{!lists[kind].length && <p className="queue-empty">No {kind}s have been created yet.</p>}</div></section>
+
+  return (
+    <section className="panel action-panel">
+      <div className="section-head">
+        <div><p className="eyebrow">Customer operations</p><h2>Create an appointment, quote, or invoice</h2></div>
+        <span className="record-count">{lists[kind].length} saved</span>
+      </div>
+      <div className="queue-filters" role="group" aria-label="Choose customer work type">
+        {['appointment', 'quote', 'invoice'].map((item) => (
+          <button className={kind === item ? 'active' : ''} type="button" key={item} onClick={() => { setKind(item); setError('') }}>
+            {item === 'invoice' ? 'Client invoice' : item}
+          </button>
+        ))}
+      </div>
+      <div className="profile-form compact-form">
+        <FormField label="Title" value={draft.title} onChange={(value) => setDraft((current) => ({ ...current, title: value }))} placeholder={kind === 'appointment' ? 'Service appointment' : kind === 'quote' ? 'Service quote' : 'Customer invoice'} />
+        <label>Customer
+          <select value={draft.customerId} onChange={(event) => setDraft((current) => ({ ...current, customerId: event.target.value }))}>
+            <option value="">No customer assigned</option>
+            {(backendState.customers || []).map((customer) => <option key={customer.id} value={customer.id}>{customer.business_name || customer.owner_name || customer.email}</option>)}
+          </select>
+        </label>
+        {kind === 'appointment' ? (
+          <>
+            <label>Appointment date and time
+              <input type="datetime-local" min={localDateTimeInputMinimum()} value={draft.scheduledFor} onChange={(event) => setDraft((current) => ({ ...current, scheduledFor: event.target.value }))} />
+            </label>
+            <small className="form-hint">Times use this computer’s local time. Confirm availability with the customer before booking; calendar sync is not connected.</small>
+          </>
+        ) : (
+          <>
+            <FormField label="Amount (USD)" value={draft.amount} onChange={(value) => setDraft((current) => ({ ...current, amount: value }))} placeholder="0.00" />
+            {kind === 'invoice' && (
+              <label>Due date
+                <input type="date" value={draft.dueDate} onChange={(event) => setDraft((current) => ({ ...current, dueDate: event.target.value }))} />
+                <small className="form-hint">This invoice is for your customer. Workspace subscription billing is managed separately.</small>
+              </label>
+            )}
+          </>
+        )}
+        <FormField label="Notes" value={draft.notes} onChange={(value) => setDraft((current) => ({ ...current, notes: value }))} placeholder="Optional internal note" />
+        <button className="primary-action" type="button" onClick={create}>Create {kind === 'invoice' ? 'client invoice' : kind}</button>
+        {error && <p className="form-error" role="alert">{error}</p>}
+      </div>
+      <div className="task-list">
+        {lists[kind].slice(0, 4).map((item) => <div className="task-row" key={item.id}><strong>{item.title}</strong><span>{item.status}</span><span>{item.scheduled_for || item.due_date || `$${Number(item.amount || 0).toFixed(2)}`}</span></div>)}
+        {!lists[kind].length && <p className="queue-empty">No {kind}s have been created yet.</p>}
+      </div>
+    </section>
+  )
 }
 
 function OperationalRecords({ backendState, refreshBackend, setOperationNotice }) {
   const [type, setType] = useState('appointment')
   const [error, setError] = useState('')
-  const definitions = { appointment: ['Scheduled', 'Confirmed', 'Complete', 'Canceled'], quote: ['Draft', 'Sent', 'Accepted', 'Declined'], invoice: ['Open', 'Sent', 'Paid', 'Void'] }
+  const [invoiceDueDate, setInvoiceDueDate] = useState(() => {
+    const date = new Date()
+    date.setDate(date.getDate() + 14)
+    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+    return local.toISOString().slice(0, 10)
+  })
+  const [convertingQuoteId, setConvertingQuoteId] = useState('')
+  const [receiptDraft, setReceiptDraft] = useState(null)
+  const [savingReceipt, setSavingReceipt] = useState(false)
+  const recordTypes = ['appointment', 'quote', 'invoice']
+  const nextStatuses = {
+    appointment: { Scheduled: ['Confirmed', 'Complete', 'Canceled'], Confirmed: ['Complete', 'Canceled'] },
+    quote: { Draft: ['Sent', 'Declined'], Sent: ['Accepted', 'Declined'] },
+    invoice: { Open: ['Sent', 'Void'], Sent: ['Void'] },
+  }
   const records = backendState[`${type}s`] || []
   const customers = backendState.customers || []
+  const payments = backendState.clientPayments || []
+  const money = (value) => new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' }).format(Number(value) || 0)
   const customerName = (id) => { const customer = customers.find((item) => item.id === id); return customer ? (customer.business_name || customer.owner_name || customer.email) : 'Unassigned' }
-  async function setStatus(id, status) { try { await window.overheadBackend.updateOperationalStatus({ type, id, status }); setError(''); setOperationNotice(`${type[0].toUpperCase()}${type.slice(1)} updated.`); await refreshBackend() } catch (reason) { setError(userFacingError(reason, 'The status could not be updated.')) } }
-  async function setCustomer(id, customerId) { try { await window.overheadBackend.assignOperationalCustomer({ type, id, customerId }); setError(''); setOperationNotice('Customer assignment saved.'); await refreshBackend() } catch (reason) { setError(userFacingError(reason, 'The customer assignment could not be saved.')) } }
-  async function createPdf(id) { try { const result = await window.overheadBackend.createOperationalDocument({ type, id }); setError(''); setOperationNotice(`${type[0].toUpperCase()}${type.slice(1)} PDF created: ${result.pdfPath}`); await refreshBackend() } catch (reason) { setError(userFacingError(reason, 'The document could not be created.')) } }
-  return <section className="panel action-panel"><div className="section-head"><div><p className="eyebrow">Record control</p><h2>Update and deliver work</h2></div></div><div className="queue-filters">{Object.keys(definitions).map((item) => <button className={type === item ? 'active' : ''} type="button" key={item} onClick={() => setType(item)}>{item}s</button>)}</div><div className="task-list">{records.map((record) => <div className="task-row" key={record.id}><strong>{record.title}</strong><span>{customerName(record.customer_id)}</span><label><span className="sr-only">Status</span><select value={record.status} onChange={(event) => setStatus(record.id, event.target.value)}>{definitions[type].map((status) => <option key={status}>{status}</option>)}</select></label><label><span className="sr-only">Customer</span><select value={record.customer_id || ''} onChange={(event) => setCustomer(record.id, event.target.value)}><option value="">Unassigned</option>{customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.business_name || customer.owner_name || customer.email}</option>)}</select></label>{type !== 'appointment' && <button className="ghost-button" type="button" onClick={() => createPdf(record.id)}>Create PDF</button>}</div>)}{!records.length && <p className="queue-empty">Create a {type} above to manage it here.</p>}</div>{error && <p className="form-error">{error}</p>}</section>
+  const allInvoices = backendState.invoices || []
+  const outstanding = allInvoices.filter((invoice) => invoice.status !== 'Void' && Number(invoice.balance_due ?? (Number(invoice.amount || 0) - Number(invoice.amount_paid || 0))) > 0)
+  const outstandingTotal = outstanding.reduce((total, invoice) => total + Number(invoice.balance_due ?? (Number(invoice.amount || 0) - Number(invoice.amount_paid || 0))), 0)
+  const recordedTotal = payments.reduce((total, payment) => total + Number(payment.amount || 0), 0)
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const overdueCount = outstanding.filter((invoice) => invoice.due_date && new Date(`${invoice.due_date}T00:00:00`).getTime() < today.getTime()).length
+
+  async function setStatus(record, status) {
+    try {
+      await window.overheadBackend.updateOperationalStatus({ type, id: record.id, status, expectedStatus: record.status })
+      setError('')
+      setOperationNotice(`${type[0].toUpperCase()}${type.slice(1)} updated.`)
+      await refreshBackend()
+    } catch (reason) { setError(userFacingError(reason, 'The status could not be updated.')) }
+  }
+  async function setCustomer(id, customerId) {
+    try {
+      await window.overheadBackend.assignOperationalCustomer({ type, id, customerId })
+      setError('')
+      setOperationNotice('Customer assignment saved.')
+      await refreshBackend()
+    } catch (reason) { setError(userFacingError(reason, 'The customer assignment could not be saved.')) }
+  }
+  async function createPdf(id) {
+    try {
+      const result = await window.overheadBackend.createOperationalDocument({ type, id })
+      setError('')
+      setOperationNotice(`${type[0].toUpperCase()}${type.slice(1)} PDF created: ${result.pdfPath}`)
+      await refreshBackend()
+    } catch (reason) { setError(userFacingError(reason, 'The document could not be created.')) }
+  }
+  async function convertQuote(quote) {
+    if (!quote.customer_id) return setError('Assign a customer to this accepted quote before creating its invoice.')
+    if (!invoiceDueDate) return setError('Choose the invoice due date before converting this quote.')
+    setConvertingQuoteId(quote.id)
+    setError('')
+    try {
+      const result = await window.overheadBackend.createInvoiceFromQuote({ quoteId: quote.id, dueDate: invoiceDueDate })
+      setOperationNotice(result?.duplicate ? 'An invoice already exists for this quote; no duplicate was created.' : 'Client invoice created from the accepted quote.')
+      await refreshBackend()
+      setType('invoice')
+    } catch (reason) {
+      setError(userFacingError(reason, 'The quote could not be converted into an invoice.'))
+    } finally { setConvertingQuoteId('') }
+  }
+  function startReceipt(invoice) {
+    const balance = Number(invoice.balance_due ?? (Number(invoice.amount || 0) - Number(invoice.amount_paid || 0)))
+    setError('')
+    setReceiptDraft({
+      invoiceId: invoice.id,
+      amount: balance.toFixed(2),
+      method: 'cash',
+      reference: '',
+      notes: '',
+      idempotencyKey: window.crypto?.randomUUID?.() || `invoice-payment-${invoice.id}-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+    })
+  }
+  async function saveReceipt() {
+    if (!receiptDraft || savingReceipt) return
+    const invoice = allInvoices.find((item) => item.id === receiptDraft.invoiceId)
+    const amount = Number(receiptDraft.amount)
+    const balance = Number(invoice?.balance_due ?? (Number(invoice?.amount || 0) - Number(invoice?.amount_paid || 0)))
+    if (!Number.isFinite(amount) || amount <= 0 || amount > balance) return setError('Enter a payment amount greater than zero and no more than the remaining balance.')
+    if (receiptDraft.method === 'external_card' && !receiptDraft.reference.trim()) return setError('Add the external processor reference for a card payment collected outside OverHead.')
+    setSavingReceipt(true)
+    setError('')
+    try {
+      const result = await window.overheadBackend.recordInvoicePayment({
+        invoiceId: receiptDraft.invoiceId,
+        amount,
+        method: receiptDraft.method,
+        reference: receiptDraft.reference,
+        idempotencyKey: receiptDraft.idempotencyKey,
+        notes: receiptDraft.notes,
+      })
+      setReceiptDraft(null)
+      setOperationNotice(result?.duplicate ? 'This receipt was already recorded; no duplicate payment was added.' : 'Customer payment receipt recorded in OverHead.')
+      await refreshBackend()
+    } catch (reason) {
+      setError(userFacingError(reason, 'The payment receipt could not be recorded.'))
+    } finally { setSavingReceipt(false) }
+  }
+  function paymentMethodName(method = '') {
+    return ({ cash: 'Cash', check: 'Check', bank_transfer: 'Bank transfer', external_card: 'Card processed outside OverHead' })[method] || method.replaceAll('_', ' ')
+  }
+
+  return (
+    <section className="panel action-panel">
+      <div className="section-head">
+        <div><p className="eyebrow">Record control</p><h2>Customer appointments, quotes, and invoices</h2></div>
+      </div>
+      {type === 'invoice' && (
+        <>
+          <div className="profile-grid invoice-summary-grid">
+            <ProfileItem label="Outstanding customer balance" value={money(outstandingTotal)} />
+            <ProfileItem label="Receipts logged" value={money(recordedTotal)} />
+            <ProfileItem label="Past due invoices" value={String(overdueCount)} />
+          </div>
+          <p className="form-hint">OverHead records customer invoice balances and payments received. It does not charge cards. The workspace subscription and license are handled separately by Workspace Billing.</p>
+        </>
+      )}
+      <div className="queue-filters" role="group" aria-label="Choose records to manage">
+        {recordTypes.map((item) => <button className={type === item ? 'active' : ''} type="button" key={item} onClick={() => { setType(item); setError('') }}>{item === 'invoice' ? 'Client invoices' : `${item}s`}</button>)}
+      </div>
+      {type === 'quote' && (
+        <label className="invoice-conversion-due">Invoice due date for accepted quotes
+          <input type="date" value={invoiceDueDate} onChange={(event) => setInvoiceDueDate(event.target.value)} />
+        </label>
+      )}
+      <div className="task-list">
+        {records.map((record) => {
+          const isInvoice = type === 'invoice'
+          const balance = isInvoice ? Number(record.balance_due ?? (Number(record.amount || 0) - Number(record.amount_paid || 0))) : 0
+          const isDerivedInvoiceStatus = isInvoice && ['Partially Paid', 'Paid'].includes(record.status)
+          const recordPayments = isInvoice ? payments.filter((payment) => payment.invoice_id === record.id) : []
+          const allowedStatuses = nextStatuses[type][record.status] || []
+          const hasInvoicePayments = isInvoice && (Number(record.payment_count || 0) > 0 || recordPayments.length > 0)
+          const invoiceAlreadyCreated = type === 'quote' && allInvoices.some((invoice) => invoice.quote_id === record.id)
+          return (
+            <article className="operational-record" key={record.id}>
+              <div className="task-row">
+                <strong>{record.title}</strong>
+                <span>{customerName(record.customer_id)}</span>
+                <label><span className="sr-only">Status</span>
+                  <select value={record.status} disabled={allowedStatuses.length === 0} onChange={(event) => setStatus(record, event.target.value)}>
+                    <option value={record.status}>{isDerivedInvoiceStatus ? `${record.status} (from receipts)` : record.status}</option>
+                    {allowedStatuses.map((status) => <option key={status}>{status}</option>)}
+                  </select>
+                </label>
+                <label><span className="sr-only">Customer</span>
+                  <select value={record.customer_id || ''} disabled={hasInvoicePayments} onChange={(event) => setCustomer(record.id, event.target.value)}>
+                    <option value="">Unassigned</option>
+                    {customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.business_name || customer.owner_name || customer.email}</option>)}
+                  </select>
+                </label>
+                {isInvoice && <span>{money(balance)} due · {record.payment_count || 0} receipt(s)</span>}
+                {type !== 'appointment' && <button className="ghost-button" type="button" onClick={() => createPdf(record.id)}>Create PDF</button>}
+                {type === 'quote' && record.status === 'Accepted' && (invoiceAlreadyCreated
+                  ? <span>Invoice already created</span>
+                  : <button className="primary-action" type="button" disabled={convertingQuoteId === record.id} onClick={() => convertQuote(record)}>{convertingQuoteId === record.id ? 'Creating…' : 'Create invoice'}</button>)}
+                {isInvoice && balance > 0 && record.status !== 'Void' && <button className="ghost-button" type="button" onClick={() => startReceipt(record)}>Record payment received</button>}
+              </div>
+              {isInvoice && record.payment_record_missing && <p className="form-hint">This invoice has a prior paid amount without a matching receipt record. Review its history before changing the balance.</p>}
+              {isInvoice && receiptDraft?.invoiceId === record.id && (
+                <div className="invoice-receipt-form">
+                  <strong>Record a customer payment received</strong>
+                  <p className="form-hint">This records a receipt only. Collect card payments outside OverHead; this form does not submit a charge.</p>
+                  <div className="profile-form compact-form">
+                    <label>Amount received (USD)
+                      <input type="number" min="0.01" max={balance} step="0.01" value={receiptDraft.amount} onChange={(event) => setReceiptDraft((current) => ({ ...current, amount: event.target.value }))} />
+                    </label>
+                    <label>Payment method
+                      <select value={receiptDraft.method} onChange={(event) => setReceiptDraft((current) => ({ ...current, method: event.target.value }))}>
+                        <option value="cash">Cash</option><option value="check">Check</option><option value="bank_transfer">Bank transfer</option><option value="external_card">Card (processed outside OverHead)</option>
+                      </select>
+                    </label>
+                    <FormField label={receiptDraft.method === 'external_card' ? 'External processor reference (required)' : 'Reference'} value={receiptDraft.reference} onChange={(value) => setReceiptDraft((current) => ({ ...current, reference: value }))} placeholder="Check number or transaction reference" />
+                    <FormField label="Notes" value={receiptDraft.notes} onChange={(value) => setReceiptDraft((current) => ({ ...current, notes: value }))} placeholder="Optional receipt note" />
+                  </div>
+                  <div className="button-row">
+                    <button className="primary-action" type="button" disabled={savingReceipt} onClick={saveReceipt}>{savingReceipt ? 'Saving receipt…' : 'Save receipt'}</button>
+                    <button className="ghost-button" type="button" disabled={savingReceipt} onClick={() => setReceiptDraft(null)}>Cancel</button>
+                  </div>
+                </div>
+              )}
+              {isInvoice && recordPayments.length > 0 && (
+                <div className="invoice-payment-history">
+                  <strong>Receipts recorded in OverHead</strong>
+                  {recordPayments.slice(0, 4).map((payment) => (
+                    <small key={payment.id}>{money(payment.amount)} · {paymentMethodName(payment.method)} · {new Date(payment.received_at || payment.created_at).toLocaleString()}{payment.reference ? ` · ${payment.reference}` : ''}</small>
+                  ))}
+                </div>
+              )}
+            </article>
+          )
+        })}
+        {!records.length && <p className="queue-empty">No {type}s have been created yet.</p>}
+      </div>
+      {error && <p className="form-error" role="alert">{error}</p>}
+    </section>
+  )
 }
 
 function ComplianceBadges() {
@@ -1257,7 +1515,7 @@ function allowedSectionsForRole(role) {
   return member
 }
 
-function WorkflowsSection({ activeModule, selectedModule, setActiveModule, refreshBackend, setOperationNotice }) {
+function WorkflowsSection({ activeModule, selectedModule, setActiveModule, backendState, refreshBackend, setOperationNotice }) {
   const SelectedIcon = selectedModule.icon
   const [error, setError] = useState('')
   async function createWorkflowWork() {
@@ -1268,11 +1526,13 @@ function WorkflowsSection({ activeModule, selectedModule, setActiveModule, refre
     } catch (reason) { setError(userFacingError(reason, 'The workflow task could not be created.')) }
   }
   return (
+    <>
     <section className="panel page-panel">
       <div className="section-head">
         <div>
           <p className="eyebrow">Operations</p>
-          <h2>Workflows with clear ownership</h2>
+          <h2>Customer work, from schedule through invoices</h2>
+          <p className="section-copy">Manage the work your business does for its customers here. Workspace subscription billing stays in Workspace Billing.</p>
         </div>
         <button className="ghost-button" type="button" onClick={createWorkflowWork}><BookOpenCheck size={16} />Create work</button>
       </div>
@@ -1319,6 +1579,9 @@ function WorkflowsSection({ activeModule, selectedModule, setActiveModule, refre
         </article>
       </div>
     </section>
+    <LiveOperations backendState={backendState} refreshBackend={refreshBackend} setOperationNotice={setOperationNotice} />
+    <OperationalRecords backendState={backendState} refreshBackend={refreshBackend} setOperationNotice={setOperationNotice} />
+    </>
   )
 }
 
