@@ -85,6 +85,29 @@ const approvalDecisionSchema = z.object({
   notes: z.string().trim().optional().default(''),
 })
 
+const quoteToInvoiceSchema = z.object({
+  quoteId: z.string().trim().min(1),
+  dueDate: z.string().trim().optional().default(''),
+})
+
+const invoicePaymentSchema = z.object({
+  invoiceId: z.string().trim().min(1),
+  amount: z.coerce.number().finite().positive().max(999999999.99)
+    .refine((amount) => Math.abs(amount * 100 - Math.round(amount * 100)) < 1e-7, 'Use an amount with no more than two decimal places.'),
+  method: z.enum(['cash', 'check', 'bank_transfer', 'external_card']),
+  reference: z.string().trim().max(120).optional().default(''),
+  idempotencyKey: z.string().trim().min(16).max(128),
+  notes: z.string().trim().max(500).optional().default(''),
+}).superRefine((input, context) => {
+  if (input.method === 'external_card' && !input.reference) {
+    context.addIssue({ code: 'custom', path: ['reference'], message: 'Add the external processor reference for this already-completed card payment.' })
+  }
+  if (/(?:\d[ -]?){13,19}/.test(`${input.reference} ${input.notes}`)
+    || /\b(?:cvc|cvv|security code)\s*[:#-]?\s*\d{3,4}\b/i.test(`${input.reference} ${input.notes}`)) {
+    context.addIssue({ code: 'custom', path: ['reference'], message: 'Do not enter card numbers or security codes here.' })
+  }
+})
+
 const pdfRequestSchema = z.object({
   customerId: z.string().optional().default(''),
   packetType: z.enum(['customer-intake', 'quote-review', 'support-request']).default('customer-intake'),
@@ -796,6 +819,7 @@ function defaultState() {
     appointments: [],
     quotes: [],
     invoices: [],
+    clientPayments: [],
     workflowPreferences: [],
     guidedLaunchRuns: [],
     adminTasks: [],
@@ -979,6 +1003,7 @@ function seed() {
   if (!Array.isArray(state.emailVerifications)) state.emailVerifications = []
   state.rememberedSignIn = { ...defaultState().rememberedSignIn, ...(state.rememberedSignIn || {}) }
   if (!Array.isArray(state.approvalRequests)) state.approvalRequests = []
+  if (!Array.isArray(state.clientPayments)) state.clientPayments = []
   state.savedFormMemory = { ...defaultState().savedFormMemory, ...(state.savedFormMemory || {}) }
   if (!Array.isArray(state.subscriptions)) state.subscriptions = []
   if (!Array.isArray(state.licenses)) state.licenses = []
@@ -1550,6 +1575,7 @@ async function getBootstrap() {
     appointments: listAppointments(),
     quotes: listQuotes(),
     invoices: listInvoices(),
+    clientPayments: listInvoicePayments(),
     tasks: listTasks(),
     supportTickets: [...state.supportTickets].sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
     documents: listDocuments(),
@@ -1617,46 +1643,280 @@ function getStoredDocumentPath(documentId = '') {
   return document.stored_path
 }
 
-function listAppointments() { requireSession('appointment viewing'); return [...state.appointments].sort((a, b) => String(a.scheduled_for).localeCompare(String(b.scheduled_for))) }
-function listQuotes() { requireSession('quote viewing'); return [...state.quotes].sort((a, b) => b.updated_at.localeCompare(a.updated_at)) }
-function listInvoices() { requireSession('invoice viewing'); return [...state.invoices].sort((a, b) => b.updated_at.localeCompare(a.updated_at)) }
+function listAppointments() {
+  requireSession('appointment viewing')
+  return [...state.appointments].sort((a, b) => String(a.scheduled_for).localeCompare(String(b.scheduled_for)))
+}
+
+function listQuotes() {
+  requireSession('quote viewing')
+  return [...state.quotes].sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+}
+
+function invoicePaymentTotals(invoiceId) {
+  const payments = state.clientPayments.filter((payment) => payment.invoice_id === invoiceId && payment.status === 'Received')
+  const cents = payments.reduce((total, payment) => total + Math.round(Number(payment.amount || 0) * 100), 0)
+  return { payments, amountPaid: cents / 100, paidCents: cents }
+}
+
+function invoiceView(invoice) {
+  const { payments, amountPaid, paidCents } = invoicePaymentTotals(invoice.id)
+  const totalCents = Math.round(Number(invoice.amount || 0) * 100)
+  const hasLegacyPaidStatus = invoice.status === 'Paid' && payments.length === 0
+  const balanceDue = Math.max(0, totalCents - paidCents) / 100
+  const status = invoice.status === 'Void' || hasLegacyPaidStatus
+    ? invoice.status
+    : paidCents >= totalCents ? 'Paid' : paidCents > 0 ? 'Partially Paid' : invoice.status
+  return {
+    ...invoice,
+    status,
+    amount_paid: hasLegacyPaidStatus ? null : amountPaid,
+    balance_due: hasLegacyPaidStatus ? null : balanceDue,
+    payment_count: payments.length,
+    payment_record_missing: hasLegacyPaidStatus,
+  }
+}
+
+function listInvoices() {
+  requireSession('invoice viewing')
+  return [...state.invoices]
+    .map(invoiceView)
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+}
+
+function listInvoicePayments(invoiceId = '') {
+  requireSession('client payment record viewing')
+  const payments = invoiceId
+    ? state.clientPayments.filter((payment) => payment.invoice_id === String(invoiceId))
+    : state.clientPayments
+  return [...payments].sort((a, b) => b.received_at.localeCompare(a.received_at))
+}
+
+function validCustomerForOperation(customerId) {
+  if (customerId && !state.customers.some((customer) => customer.id === customerId)) {
+    throw new Error('Choose a customer from this workspace.')
+  }
+}
+
+function isValidDateOnly(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const parsed = new Date(`${value}T00:00:00.000Z`)
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
+}
+
+function parseAppointmentLocalDateTime(value) {
+  const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/)
+  if (!match) return null
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText = '0', millisecondText = '0'] = match
+  const parts = [Number(yearText), Number(monthText), Number(dayText), Number(hourText), Number(minuteText), Number(secondText)]
+  const [year, month, day, hour, minute, second] = parts
+  const millisecond = Number(millisecondText.padEnd(3, '0'))
+  if (year < 1900 || month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return null
+  const parsed = new Date(year, month - 1, day, hour, minute, second, millisecond)
+  if (parsed.getFullYear() !== year || parsed.getMonth() !== month - 1 || parsed.getDate() !== day
+    || parsed.getHours() !== hour || parsed.getMinutes() !== minute || parsed.getSeconds() !== second) return null
+  return parsed
+}
+
 function createAppointment(payload = {}) {
   requireRole(['Owner', 'Front Desk', 'Support'], 'appointment creation')
-  const title = String(payload.title || '').trim(); const scheduledFor = String(payload.scheduledFor || '').trim()
-  if (!title || !scheduledFor) throw new Error('Add an appointment title and scheduled date/time.')
-  const appointment = { id: createId('appointment'), title, customer_id: String(payload.customerId || ''), scheduled_for: scheduledFor, status: 'Scheduled', notes: String(payload.notes || '').trim(), created_at: now(), updated_at: now() }
-  state.appointments.unshift(appointment); state.adminTasks.unshift({ id: createId('task'), title: `Appointment: ${title}`, area: 'Scheduling', status: 'Open', due_at: scheduledFor, created_at: now(), updated_at: now() }); persist(); recordAudit('appointment.created', 'Appointment scheduled', { id: appointment.id, title }); return listAppointments()
+  const title = String(payload.title || '').trim()
+  const submittedTime = String(payload.scheduledFor || '').trim()
+  const parsedTime = parseAppointmentLocalDateTime(submittedTime)
+  const customerId = String(payload.customerId || '').trim()
+  if (!title || title.length > 160 || !submittedTime || !parsedTime || !Number.isFinite(parsedTime.getTime())) {
+    throw new Error('Add an appointment title and a valid scheduled date and time.')
+  }
+  validCustomerForOperation(customerId)
+  const scheduledFor = parsedTime.toISOString()
+  const appointment = {
+    id: createId('appointment'), title, customer_id: customerId, scheduled_for: scheduledFor,
+    status: 'Scheduled', notes: String(payload.notes || '').trim().slice(0, 1000), created_at: now(), updated_at: now(),
+  }
+  state.appointments.unshift(appointment)
+  state.adminTasks.unshift({ id: createId('task'), title: `Appointment: ${title}`, area: 'Scheduling', status: 'Open', due_at: scheduledFor, created_at: now(), updated_at: now() })
+  persist()
+  recordAudit('appointment.created', 'Appointment scheduled', { id: appointment.id, title, scheduledFor })
+  return listAppointments()
 }
+
 function createQuote(payload = {}) {
   requireRole(['Owner', 'Front Desk'], 'quote creation')
-  const title = String(payload.title || '').trim(); const amount = Number(payload.amount || 0)
-  if (!title || amount <= 0) throw new Error('Add a quote title and amount greater than zero.')
-  const quote = { id: createId('quote'), title, customer_id: String(payload.customerId || ''), amount, status: 'Draft', notes: String(payload.notes || '').trim(), created_at: now(), updated_at: now() }
-  state.quotes.unshift(quote); persist(); recordAudit('quote.created', 'Quote created', { id: quote.id, title, amount }); return listQuotes()
+  const title = String(payload.title || '').trim()
+  const amount = Number(payload.amount)
+  const customerId = String(payload.customerId || '').trim()
+  if (!title || title.length > 160 || !Number.isFinite(amount) || amount <= 0 || amount > 999999999.99) {
+    throw new Error('Add a quote title and an amount greater than zero.')
+  }
+  if (Math.abs(amount * 100 - Math.round(amount * 100)) >= 1e-7) throw new Error('Use an amount with no more than two decimal places.')
+  validCustomerForOperation(customerId)
+  const quote = {
+    id: createId('quote'), title, customer_id: customerId, amount,
+    status: 'Draft', notes: String(payload.notes || '').trim().slice(0, 1000), created_at: now(), updated_at: now(),
+  }
+  state.quotes.unshift(quote)
+  persist()
+  recordAudit('quote.created', 'Quote created', { id: quote.id, title, amount, customerId: customerId || null })
+  return listQuotes()
 }
+
 function createInvoice(payload = {}) {
   requireRole(['Owner', 'Front Desk', 'Bookkeeper'], 'invoice creation')
-  const title = String(payload.title || '').trim(); const amount = Number(payload.amount || 0)
-  if (!title || amount <= 0) throw new Error('Add an invoice title and amount greater than zero.')
-  const invoice = { id: createId('invoice'), title, customer_id: String(payload.customerId || ''), amount, status: 'Open', due_date: String(payload.dueDate || ''), created_at: now(), updated_at: now() }
-  state.invoices.unshift(invoice); persist(); recordAudit('invoice.created', 'Invoice created', { id: invoice.id, title, amount }); return listInvoices()
+  const title = String(payload.title || '').trim()
+  const amount = Number(payload.amount)
+  const customerId = String(payload.customerId || '').trim()
+  const dueDate = String(payload.dueDate || '').trim()
+  if (!title || title.length > 160 || !Number.isFinite(amount) || amount <= 0 || amount > 999999999.99) {
+    throw new Error('Add an invoice title and an amount greater than zero.')
+  }
+  if (Math.abs(amount * 100 - Math.round(amount * 100)) >= 1e-7) throw new Error('Use an amount with no more than two decimal places.')
+  if (dueDate && !isValidDateOnly(dueDate)) {
+    throw new Error('Choose a valid invoice due date.')
+  }
+  validCustomerForOperation(customerId)
+  const invoice = {
+    id: createId('invoice'), quote_id: '', title, customer_id: customerId, amount,
+    amount_paid: 0, status: 'Open', due_date: dueDate, created_at: now(), updated_at: now(),
+  }
+  state.invoices.unshift(invoice)
+  persist()
+  recordAudit('invoice.created', 'Customer invoice created', { id: invoice.id, title, amount, customerId: customerId || null })
+  return listInvoices()
 }
+
+function createInvoiceFromQuote(payload = {}) {
+  requireRole(['Owner', 'Front Desk', 'Bookkeeper'], 'quote to invoice conversion')
+  const input = quoteToInvoiceSchema.parse(payload || {})
+  const existing = state.invoices.find((invoice) => invoice.quote_id === input.quoteId)
+  if (existing) return { invoice: invoiceView(existing), duplicate: true, invoices: listInvoices() }
+  const quote = state.quotes.find((item) => item.id === input.quoteId)
+  if (!quote) throw new Error('That quote was not found.')
+  if (quote.status !== 'Accepted') throw new Error('Only an accepted quote can be converted to an invoice.')
+  if (!quote.customer_id || !state.customers.some((customer) => customer.id === quote.customer_id)) {
+    throw new Error('Assign a valid customer to the accepted quote before creating its invoice.')
+  }
+  if (!Number.isFinite(Number(quote.amount)) || Number(quote.amount) <= 0) throw new Error('That quote has an invalid amount and cannot be invoiced.')
+  if (input.dueDate && !isValidDateOnly(input.dueDate)) {
+    throw new Error('Choose a valid invoice due date.')
+  }
+  const createdAt = now()
+  const invoice = {
+    id: createId('invoice'), quote_id: quote.id, title: quote.title, customer_id: quote.customer_id,
+    amount: Math.round(Number(quote.amount) * 100) / 100, amount_paid: 0, status: 'Open',
+    due_date: input.dueDate, notes: quote.notes || '', created_at: createdAt, updated_at: createdAt,
+  }
+  state.invoices.unshift(invoice)
+  persist()
+  recordAudit('invoice.created_from_quote', 'Accepted customer quote converted to invoice', {
+    invoiceId: invoice.id, quoteId: quote.id, customerId: quote.customer_id, amount: invoice.amount,
+  })
+  return { invoice: invoiceView(invoice), duplicate: false, invoices: listInvoices() }
+}
+
+function recordInvoicePayment(payload = {}) {
+  requireRole(['Owner', 'Front Desk', 'Bookkeeper'], 'customer invoice payment recording')
+  const input = invoicePaymentSchema.parse(payload || {})
+  const priorPayment = state.clientPayments.find((payment) => payment.idempotency_key === input.idempotencyKey)
+  if (priorPayment) {
+    if (priorPayment.invoice_id !== input.invoiceId) throw new Error('That payment request key was already used for another invoice.')
+    const sameRequest = Math.round(Number(priorPayment.amount || 0) * 100) === Math.round(input.amount * 100)
+      && priorPayment.method === input.method
+      && String(priorPayment.reference || '') === input.reference
+      && String(priorPayment.notes || '') === input.notes
+    if (!sameRequest) throw new Error('That payment request key was reused with different payment details. Refresh and review the invoice.')
+    const priorInvoice = state.invoices.find((invoice) => invoice.id === input.invoiceId)
+    if (!priorInvoice) throw new Error('The invoice for this existing payment record is no longer available.')
+    return { payment: priorPayment, invoice: invoiceView(priorInvoice), duplicate: true }
+  }
+  const invoice = state.invoices.find((item) => item.id === input.invoiceId)
+  if (!invoice) throw new Error('That customer invoice was not found.')
+  if (!invoice.customer_id || !state.customers.some((customer) => customer.id === invoice.customer_id)) {
+    throw new Error('Assign a valid customer to this invoice before recording a payment.')
+  }
+  if (invoice.status === 'Void') throw new Error('A void invoice cannot receive a payment.')
+  const { payments, paidCents } = invoicePaymentTotals(invoice.id)
+  if (invoice.status === 'Paid' && !payments.length) throw new Error('This older invoice is marked paid without a receipt record. Review it before adding a payment.')
+  const invoiceCents = Math.round(Number(invoice.amount || 0) * 100)
+  const paymentCents = Math.round(input.amount * 100)
+  const balanceCents = Math.max(0, invoiceCents - paidCents)
+  if (paymentCents > balanceCents) throw new Error(`Payment exceeds the invoice balance of $${(balanceCents / 100).toFixed(2)}.`)
+  const receivedAt = now()
+  const payment = {
+    id: createId('client_payment'), invoice_id: invoice.id, customer_id: invoice.customer_id || '',
+    amount: paymentCents / 100, currency: 'USD', method: input.method, reference: input.reference,
+    notes: input.notes, idempotency_key: input.idempotencyKey, status: 'Received',
+    created_by: activeSession.email, received_at: receivedAt, created_at: receivedAt,
+  }
+  state.clientPayments.unshift(payment)
+  const newPaidCents = paidCents + paymentCents
+  invoice.amount_paid = newPaidCents / 100
+  invoice.status = newPaidCents >= invoiceCents ? 'Paid' : 'Partially Paid'
+  invoice.updated_at = receivedAt
+  persist()
+  recordAudit('invoice.payment_recorded', 'Confirmed customer payment recorded against invoice', {
+    invoiceId: invoice.id, paymentId: payment.id, amount: payment.amount, method: payment.method,
+    balanceDue: Math.max(0, invoiceCents - newPaidCents) / 100,
+  })
+  return { payment, invoice: invoiceView(invoice), duplicate: false }
+}
+
 function updateOperationalStatus(payload = {}) {
-  const type = String(payload.type || ''); const id = String(payload.id || ''); const status = String(payload.status || '')
-  const definitions = { appointment: { rows: state.appointments, statuses: ['Scheduled', 'Confirmed', 'Complete', 'Canceled'], roles: ['Owner', 'Front Desk', 'Support'] }, quote: { rows: state.quotes, statuses: ['Draft', 'Sent', 'Accepted', 'Declined'], roles: ['Owner', 'Front Desk'] }, invoice: { rows: state.invoices, statuses: ['Open', 'Sent', 'Paid', 'Void'], roles: ['Owner', 'Front Desk', 'Bookkeeper'] } }
-  const definition = definitions[type]; if (!definition || !id || !definition.statuses.includes(status)) throw new Error('Choose a valid operational record and status.')
+  const type = String(payload.type || '')
+  const id = String(payload.id || '')
+  const status = String(payload.status || '')
+  const definitions = {
+    appointment: { rows: state.appointments, roles: ['Owner', 'Front Desk', 'Support'], transitions: { Scheduled: ['Confirmed', 'Complete', 'Canceled'], Confirmed: ['Complete', 'Canceled'] } },
+    quote: { rows: state.quotes, roles: ['Owner', 'Front Desk'], transitions: { Draft: ['Sent', 'Declined'], Sent: ['Accepted', 'Declined'] } },
+    invoice: { rows: state.invoices, roles: ['Owner', 'Front Desk', 'Bookkeeper'], transitions: { Open: ['Sent', 'Void'], Sent: ['Void'] } },
+  }
+  const definition = definitions[type]
+  if (!definition || !id) throw new Error('Choose a valid operational record.')
   requireRole(definition.roles, `${type} status update`)
-  const record = definition.rows.find((item) => item.id === id); if (!record) throw new Error('That operational record no longer exists.')
-  record.status = status; record.updated_at = now(); persist(); recordAudit(`${type}.status_updated`, `${type} status updated`, { id, status }); return type === 'appointment' ? listAppointments() : type === 'quote' ? listQuotes() : listInvoices()
+  const record = definition.rows.find((item) => item.id === id)
+  if (!record) throw new Error('That operational record no longer exists.')
+  const currentStatus = type === 'invoice'
+    ? invoiceView(record).status
+    : record.status || (type === 'quote' ? 'Draft' : 'Scheduled')
+  if (payload.expectedStatus && payload.expectedStatus !== currentStatus) throw new Error('This record changed after you opened it. Refresh and review the latest status.')
+  if (status === currentStatus) return type === 'appointment' ? listAppointments() : type === 'quote' ? listQuotes() : listInvoices()
+  if (!definition.transitions[currentStatus]?.includes(status)) throw new Error(`A ${type} cannot move from ${currentStatus} to ${status}.`)
+  if (type === 'invoice' && status === 'Void' && invoicePaymentTotals(record.id).paidCents > 0) {
+    throw new Error('An invoice with a recorded customer payment cannot be voided. Resolve the payment first.')
+  }
+  record.status = status
+  record.updated_at = now()
+  persist()
+  recordAudit(`${type}.status_updated`, `${type} status updated`, { id, previousStatus: currentStatus, status })
+  return type === 'appointment' ? listAppointments() : type === 'quote' ? listQuotes() : listInvoices()
 }
+
 function assignOperationalCustomer(payload = {}) {
-  const type = String(payload.type || ''); const id = String(payload.id || ''); const customerId = String(payload.customerId || '')
-  const definitions = { appointment: { rows: state.appointments, roles: ['Owner', 'Front Desk', 'Support'] }, quote: { rows: state.quotes, roles: ['Owner', 'Front Desk'] }, invoice: { rows: state.invoices, roles: ['Owner', 'Front Desk', 'Bookkeeper'] } }
-  const definition = definitions[type]; if (!definition || !id) throw new Error('Choose a valid operational record.')
+  const type = String(payload.type || '')
+  const id = String(payload.id || '')
+  const customerId = String(payload.customerId || '').trim()
+  const definitions = {
+    appointment: { rows: state.appointments, roles: ['Owner', 'Front Desk', 'Support'] },
+    quote: { rows: state.quotes, roles: ['Owner', 'Front Desk'] },
+    invoice: { rows: state.invoices, roles: ['Owner', 'Front Desk', 'Bookkeeper'] },
+  }
+  const definition = definitions[type]
+  if (!definition || !id) throw new Error('Choose a valid operational record.')
   requireRole(definition.roles, `${type} customer assignment`)
-  const record = definition.rows.find((item) => item.id === id); if (!record) throw new Error('That operational record no longer exists.')
-  if (customerId && !state.customers.some((item) => item.id === customerId)) throw new Error('Choose a customer from this workspace.')
-  record.customer_id = customerId; record.updated_at = now(); persist(); recordAudit(`${type}.customer_assigned`, `${type} customer assigned`, { id, customerId: customerId || null })
+  const record = definition.rows.find((item) => item.id === id)
+  if (!record) throw new Error('That operational record no longer exists.')
+  validCustomerForOperation(customerId)
+  if (type === 'invoice' && invoicePaymentTotals(record.id).paidCents > 0 && customerId !== record.customer_id) {
+    throw new Error('The customer cannot be changed after a payment has been recorded.')
+  }
+  if (type === 'quote' && state.invoices.some((invoice) => invoice.quote_id === record.id) && customerId !== record.customer_id) {
+    throw new Error('The customer cannot be changed after this quote has been invoiced.')
+  }
+  if (customerId === record.customer_id) return type === 'appointment' ? listAppointments() : type === 'quote' ? listQuotes() : listInvoices()
+  const previousCustomerId = record.customer_id || ''
+  record.customer_id = customerId
+  record.updated_at = now()
+  persist()
+  recordAudit(`${type}.customer_assigned`, `${type} customer assigned`, { id, previousCustomerId: previousCustomerId || null, customerId: customerId || null })
   return type === 'appointment' ? listAppointments() : type === 'quote' ? listQuotes() : listInvoices()
 }
 
@@ -2734,6 +2994,10 @@ function createDataExport() {
     schema: state.schema,
     exportedAt: now(),
     customers: listCustomers(),
+    appointments: listAppointments(),
+    quotes: listQuotes(),
+    invoices: listInvoices(),
+    clientPayments: listInvoicePayments(),
     tasks: listTasks(),
     legalDocuments: state.legalDocuments,
     legalAcknowledgements: state.legalAcknowledgements,
@@ -3271,7 +3535,13 @@ async function createOperationalDocument(payload = {}) {
   const ink = rgb(0.06, 0.09, 0.13); let y = 740
   page.drawText(`OverHead ${definition.title}`, { x: 48, y, size: 22, font: bold, color: ink }); y -= 42
   const row = (label, value) => { page.drawText(label, { x: 48, y, size: 10, font: bold, color: ink }); page.drawText(String(value || 'Not provided').slice(0, 76), { x: 205, y, size: 10, font, color: ink }); y -= 28 }
-  row('Record number', record.id); row('Status', record.status); row('Customer', customer.business_name || customer.owner_name); row('Customer email', customer.email); row('Title', record.title); row('Amount', `$${Number(record.amount || 0).toFixed(2)}`); row(type === 'invoice' ? 'Due date' : 'Notes', type === 'invoice' ? record.due_date : record.notes)
+  const invoiceSummary = type === 'invoice' ? invoiceView(record) : null
+  row('Record number', record.id); row('Status', invoiceSummary?.status || record.status); row('Customer', customer.business_name || customer.owner_name); row('Customer email', customer.email); row('Title', record.title); row('Amount', `$${Number(record.amount || 0).toFixed(2)}`)
+  if (invoiceSummary) {
+    row('Amount paid', invoiceSummary.amount_paid === null ? 'Legacy paid status; receipt is not recorded' : `$${Number(invoiceSummary.amount_paid).toFixed(2)}`)
+    row('Balance due', invoiceSummary.balance_due === null ? 'Review required' : `$${Number(invoiceSummary.balance_due).toFixed(2)}`)
+  }
+  row(type === 'invoice' ? 'Due date' : 'Notes', type === 'invoice' ? record.due_date : record.notes)
   page.drawText('Generated locally by OverHead. Review details before sending to a customer.', { x: 48, y: 100, size: 9, font, color: rgb(0.32, 0.4, 0.42) })
   fs.writeFileSync(pdfPath, await pdf.save()); record.document_path = pdfPath; record.updated_at = now(); persist(); recordAudit(`${type}.document_created`, `${type} PDF created`, { id, pdfPath }); return { pdfPath, createdAt: now() }
 }
@@ -3315,19 +3585,36 @@ function completeDataDeletion(payload = {}) {
     const documentPath = path.resolve(document.stored_path || '')
     if (documentPath.startsWith(documentRoot) && fs.existsSync(documentPath)) fs.unlinkSync(documentPath)
   })
+  const removedInvoices = state.invoices.filter((invoice) => customerIds.has(invoice.customer_id))
+  const removedInvoiceIds = new Set(removedInvoices.map((invoice) => invoice.id))
+  const removedPayments = state.clientPayments.filter((payment) => removedInvoiceIds.has(payment.invoice_id))
   state.customers = state.customers.filter((customer) => !customerIds.has(customer.id))
   state.documents = state.documents.filter((document) => !customerIds.has(document.customer_id))
   state.workflowPreferences = state.workflowPreferences.filter((item) => !customerIds.has(item.customer_id))
   state.appointments = state.appointments.filter((item) => !customerIds.has(item.customer_id))
   state.quotes = state.quotes.filter((item) => !customerIds.has(item.customer_id))
   state.invoices = state.invoices.filter((item) => !customerIds.has(item.customer_id))
+  state.clientPayments = state.clientPayments.filter((payment) => !removedInvoiceIds.has(payment.invoice_id))
   state.adminTasks = state.adminTasks.filter((item) => !customerIds.has(item.customer_id))
   request.status = 'Completed'
   request.completed_at = now()
   request.updated_at = now()
-  recordAudit('compliance.data_deleted', 'Local customer data deletion completed', { requestId: request.id, customerCount: affectedCustomers.length, documentCount: removedDocuments.length, safetyBackupPath: backup.backupPath })
+  recordAudit('compliance.data_deleted', 'Local customer data deletion completed', {
+    requestId: request.id,
+    customerCount: affectedCustomers.length,
+    documentCount: removedDocuments.length,
+    invoiceCount: removedInvoices.length,
+    paymentReceiptCount: removedPayments.length,
+    safetyBackupPath: backup.backupPath,
+  })
   persist()
-  return { customerCount: affectedCustomers.length, documentCount: removedDocuments.length, safetyBackupPath: backup.backupPath }
+  return {
+    customerCount: affectedCustomers.length,
+    documentCount: removedDocuments.length,
+    invoiceCount: removedInvoices.length,
+    paymentReceiptCount: removedPayments.length,
+    safetyBackupPath: backup.backupPath,
+  }
 }
 
 function getComplianceSummary() {
@@ -3499,6 +3786,9 @@ module.exports = {
   createAppointment,
   createQuote,
   createInvoice,
+  createInvoiceFromQuote,
+  recordInvoicePayment,
+  listInvoicePayments,
   updateOperationalStatus,
   assignOperationalCustomer,
   connectMicrosoft,

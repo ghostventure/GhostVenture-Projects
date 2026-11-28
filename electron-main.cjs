@@ -645,6 +645,9 @@ if (singleInstanceLock) app.whenReady().then(async () => {
     ipcMain.handle('appointments:create', trustedHandler((_event, payload) => backend.createAppointment(payload)))
     ipcMain.handle('quotes:create', trustedHandler((_event, payload) => backend.createQuote(payload)))
     ipcMain.handle('invoices:create', trustedHandler((_event, payload) => backend.createInvoice(payload)))
+    ipcMain.handle('invoices:from-quote', trustedHandler((_event, payload) => backend.createInvoiceFromQuote(payload)))
+    ipcMain.handle('invoices:record-payment', trustedHandler((_event, payload) => backend.recordInvoicePayment(payload)))
+    ipcMain.handle('invoices:list-payments', trustedHandler((_event, invoiceId) => backend.listInvoicePayments(invoiceId)))
     ipcMain.handle('operations:assign-customer', trustedHandler((_event, payload) => backend.assignOperationalCustomer(payload)))
     ipcMain.handle('operations:update-status', trustedHandler((_event, payload) => backend.updateOperationalStatus(payload)))
     ipcMain.handle('microsoft:connect', trustedHandler(async (_event, payload) => backend.connectMicrosoft(payload, (deviceCode) => {
