@@ -18,11 +18,11 @@ Stripe secrets remain server-side. Customer invoice and payment data in OHD is s
 
 ## Installing and recovering OBS
 
-On Linux, OBS is a separate AppImage and Debian package with its own Electron application ID, user-data folder, and GitHub update channel. It opens the Billing window directly and does not require the OverHead OHD application to be installed or running. OHM is a separate Linux Manager package that installs and updates OHD and OBS independently.
+On Linux, OBS is a separate AppImage and Debian package with its own Electron application ID, user-data folder, and GitHub update channel. It opens the Billing window directly and does not require the OHD application to be installed or running. OHM is a separate Linux Manager package that installs and updates OHD and OBS independently.
 
-When a user opens Workspace Billing in OHD, the app launches the installed standalone OBS AppImage. If OBS is missing, it opens OHM with an OBS install request. OHM looks up the Linux-only release, downloads the standalone AppImage, verifies its GitHub SHA-256 digest, installs it under the user's home directory, creates an application launcher, and opens OBS. OBS independently verifies its Billing page, secure bridge, and tier policy at startup; if its own bundle is incomplete, its updater offers the standalone OBS repair release.
+When a user opens Workspace Billing in OHD, the app launches the installed standalone OBS AppImage. If OBS is missing, it opens OHM with an OBS install request. OHM looks up the Linux-only release, downloads the standalone AppImage, verifies its GitHub SHA-256 digest, installs it under the user's home directory, and creates an application launcher. OHM then offers **Open OBS**; the user launches OBS from that control. OBS independently verifies its Billing page, secure bridge, and tier policy at startup; if its own bundle is incomplete, its updater offers the standalone OBS repair release.
 
-No Windows build or installer is part of this workflow. OHD and OBS use separate Linux AppImage and Debian packages; OHM installs the AppImage packages without root access. GitHub release assets are published at <https://github.com/ghostventure/GhostVenture-Projects/releases>.
+The 0.3.16 release workflow publishes Linux x86_64 packages only. OHD and OBS have separate AppImage and Debian packages, GitHub release tags, and update feeds. OHM installs the AppImages without root access. See the [OHD 0.3.16 release](https://github.com/ghostventure/GhostVenture-Projects/releases/tag/overhead-linux-latest), [OBS 0.3.16 release](https://github.com/ghostventure/GhostVenture-Projects/releases/tag/overhead-obs-linux-latest), and [OHM Firebase download page](https://overhead-office.web.app/downloads/linux-manager/).
 
 ## Management approvals
 
@@ -30,4 +30,4 @@ OHD's Accounts area records operational approval requests. An Owner can decide a
 
 ## Local verification status
 
-The Linux Manager validates GitHub's SHA-256 asset digest before installing packages. OBS and OHD each use their own Linux update feed. Linux package and installed-device behavior must be verified on Linux; Windows builds are outside this workflow.
+The 0.3.16 OHD, OBS, and OHM AppImages and Debian packages were built. OHD and OBS opened under an isolated X display. OHM downloaded OBS from its published release, matched the GitHub SHA-256 digest, installed the AppImage in a temporary home, and the installed OBS opened Billing & Payments. The Firebase Manager page and package routes returned HTTP 200; both remote packages matched their published checksums. These checks cover Linux x86_64 and do not certify every distribution or architecture. Live Stripe checkout and production entitlement behavior are separate service-level checks.

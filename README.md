@@ -12,7 +12,7 @@ Signing is managed by Apple, not Firebase. Sign into an Apple Developer account 
 
 As of 2026-11-07, this Mac has no installed Apple code-signing identities and the Xcode target has no team configured, so a distributable IPA cannot yet be produced. Firebase App Distribution is no-cost; distributing to outside testers or the App Store requires Apple Developer Program membership (currently US$99/year in the US; regional pricing may vary). A free Apple developer account can still be used to build and test on your own device with Xcode.
 
-Current packaged release: **0.3.2** for standard desktop and **0.3.4** for the Windows Server/Windows IoT-only Cylinder deployment. See `docs/current-handoff-2026-08-21.md`, `docs/cylinder-deployment.md`, and `docs/production-readiness.md` for shared browser/desktop billing, deployment, evaluation, and release requirements.
+Current Linux release: **0.3.16** for x86_64. It provides separate OHD business operations, OBS workspace billing, and OHM installation/update packages. This release workflow builds and publishes Linux AppImage and Debian packages only. See [`docs/linux-release-0.3.16.md`](docs/linux-release-0.3.16.md) for download links, install behavior, and verification details.
 
 OverHead is a desktop-first admin cleanup framework for small businesses. It focuses on admin-overload pain points that happen after the customer reaches the business:
 
@@ -23,15 +23,17 @@ OverHead is a desktop-first admin cleanup framework for small businesses. It foc
 - customer follow-up
 - owner task visibility
 
-The current Windows build includes a local desktop sign-in/onboarding surface, legal center, support center, customer database contract, and a marketability feature catalog with more than 20 product features.
+The repository contains multiple platform and product tracks. The current release covered by this handoff is Linux x86_64; it does not publish Windows packages.
 
 ## Current releases
 
-- **OverHead Desktop 0.3.2:** standard Windows desktop release with customer/staff access lanes, role controls, live operational records, locally stored customer documents, and Firebase-hosted downloads/updates.
-- **OverHead Cylinder 0.3.4:** separate deployment for Windows Server and Windows IoT only. It uses its own application identity, local data directory, updater channel, and Cylinder tier. It will exit on standard Windows editions. Each server workspace gets one 30-day, no-card evaluation; continued paid use requires a separate commercial activation rather than the standard desktop checkout.
-- **OverHead for Mac 0.1.4:** native SwiftUI workspace. The Mac source now includes a separate Billing companion module for OverHead subscriber plan metadata, licensing, and subscriber billing profiles. The companion does not process subscribers' customer invoices or payments. Paid checkout is not active in the Mac module, and the existing public Mac archive has not been repackaged with this work. See [`docs/overhead-billing-module.md`](docs/overhead-billing-module.md) and the [metadata contract](macOS/OverHeadNative/BILLING_MODULE_METADATA.md).
+- **OHD 0.3.16:** Linux business operations for customer workflows, quotes, invoices, and receipts. [GitHub Linux release](https://github.com/ghostventure/GhostVenture-Projects/releases/tag/overhead-linux-latest).
+- **OBS 0.3.16:** standalone Linux workspace subscription, tier, license, and billing module. [GitHub Linux release](https://github.com/ghostventure/GhostVenture-Projects/releases/tag/overhead-obs-linux-latest).
+- **OHM 0.3.16:** standalone Linux Manager for installing/updating OHD and OBS. [Firebase Linux download page](https://overhead-office.web.app/downloads/linux-manager/).
 
-For the desktop billing boundary, shared tier policy, and Billing module recovery behavior, see [`docs/billing-ownership-and-recovery.md`](docs/billing-ownership-and-recovery.md). OverHead handles each business's customer quotes and invoices; the Billing module handles the workspace owner's OverHead subscription and licenses.
+These Linux packages target x86_64. AppImages bundle Electron; Debian packages use the distribution's standard system libraries. The Manager downloads official GitHub AppImages and verifies their SHA-256 digests before installation. The release guide documents the tested installation flow and its limits.
+
+For OHD/OBS transaction ownership, shared tier policy, and Linux recovery behavior, see [`docs/billing-ownership-and-recovery.md`](docs/billing-ownership-and-recovery.md). OHD handles each business's customer quotes and invoices; OBS handles the workspace owner's OverHead subscription and licenses.
 
 See `docs/cylinder-deployment.md` for server/IoT deployment, updates, and compatibility details.
 

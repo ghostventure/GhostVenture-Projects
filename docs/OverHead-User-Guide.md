@@ -1,13 +1,21 @@
 # OverHead User Guide
 
-**Windows desktop · Native Mac app · Website account**  
+**Linux desktop · Windows desktop · Native Mac app · Website account**
 Release guide · November 2026
 
-OverHead brings customer context, everyday work, owner review, and recovery tools into one practical workspace. This guide covers what to do in the Windows release, the native Mac app, and the OverHead website, and calls out where those experiences differ.
+OverHead brings customer context, everyday work, owner review, and recovery tools into one practical workspace. This guide covers the Linux release, Windows release, native Mac app, and OverHead website, and calls out where those experiences differ.
 
 ---PAGE---
 
 # 1. Choose where to work
+
+## Linux desktop: OHD, OBS, and OHM
+
+The current Linux release is version 0.3.16 for x86_64. Download the [OverHead Manager (OHM)](https://overhead-office.web.app/downloads/linux-manager/) and open its AppImage. OHM can install or update OHD for business operations and OBS for workspace subscription billing. It downloads AppImages from the official [OHD](https://github.com/ghostventure/GhostVenture-Projects/releases/tag/overhead-linux-latest) and [OBS](https://github.com/ghostventure/GhostVenture-Projects/releases/tag/overhead-obs-linux-latest) GitHub releases, verifies each asset's SHA-256 digest, and installs it under `~/.local/opt/overhead/`. It creates desktop launchers for the installed applications.
+
+OHD handles customer appointments, quotes, invoices, and receipts. OBS handles the workspace owner's OverHead subscription, tier, licenses, and billing. If OBS is missing when you open **Workspace Billing** from OHD, OHD opens OHM with an OBS install request. OHM installs OBS and shows its launch control; select **Open OBS** to start Billing & Payments. OBS runs independently and does not require OHD to be installed or running.
+
+The AppImage is the recommended package and includes Electron. The Debian package is available for Debian-based distributions and uses their standard system libraries. The 0.3.16 release packages were built and opened on Linux x86_64; the OHM-to-OBS download, checksum verification, installation, and launch flow was exercised in an isolated temporary user home. This does not establish compatibility with every Linux distribution or architecture. See [`linux-release-0.3.16.md`](linux-release-0.3.16.md) for release assets and verification details.
 
 ## Windows desktop
 

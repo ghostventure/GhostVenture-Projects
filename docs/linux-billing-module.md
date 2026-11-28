@@ -4,7 +4,7 @@ OverHead for Linux opens **Billing & Payments** as a dedicated Electron window f
 
 The module handles the OverHead workspace owner's subscription, tier, licenses, billing profile, and subscription transactions. Quotes, invoices, payment status, and billing work for the business's own customers remain in OverHead's operational workflows. OBS is packaged as its own Linux application, independent of OHD's installation and process. See [`billing-ownership-and-recovery.md`](billing-ownership-and-recovery.md) for the tier authority and recovery behavior.
 
-The standalone `--billing` build opens OBS directly. It has its own app identity, data folder, and `overhead-obs-linux-latest` update channel. OHD launches the installed OBS application as a separate Linux process; if it is absent, OHD launches OHM with an OBS install request. OHM verifies the GitHub SHA-256 digest, installs the AppImage under `~/.local/opt/overhead/`, and adds a desktop launcher. No Windows package is built in this workflow.
+The standalone OBS build opens Billing & Payments directly. It has its own app identity, data folder, and `overhead-obs-linux-latest` update channel. OHD launches the installed OBS application as a separate Linux process; if it is absent, OHD launches OHM with an OBS install request. OHM verifies the GitHub SHA-256 digest, installs the AppImage under `~/.local/opt/overhead/`, and adds a desktop launcher. The user can then open OBS from OHM. No Windows package is built in this workflow.
 
 ## Payment flow
 
@@ -24,5 +24,7 @@ npm run dist:linux
 ```
 
 `dist:linux` creates OHD x64 AppImage and Debian packages. `dist:obs:linux` creates the independent OBS packages and its own update feed. `dist:manager:linux` creates OHM packages. OHD and OBS use separate stable GitHub release tags; Debian users can install the matching `.deb` package directly, while OHM installs and verifies the standalone AppImages without root access.
+
+For version 0.3.16, download OHD from [its stable GitHub release](https://github.com/ghostventure/GhostVenture-Projects/releases/tag/overhead-linux-latest), OBS from [its separate stable GitHub release](https://github.com/ghostventure/GhostVenture-Projects/releases/tag/overhead-obs-linux-latest), and OHM from the [Firebase Linux download page](https://overhead-office.web.app/downloads/linux-manager/). Each OHD/OBS GitHub release includes an AppImage, Debian package, `latest-linux.yml`, and `SHA256SUMS.txt`. The Manager page provides its AppImage, Debian package, and SHA-256 manifest.
 
 The app can be built locally without deploying. Paid checkout and startup plan verification depend on the updated `billingApi` being deployed, Stripe prices and secrets being configured, and a signed webhook being active. Do not treat a local package build as proof that a live payment succeeded.
