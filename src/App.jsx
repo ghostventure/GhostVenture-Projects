@@ -1277,11 +1277,15 @@ function OperationalRecords({ backendState, refreshBackend, setOperationNotice }
   const customers = backendState.customers || []
   const payments = backendState.clientPayments || []
   const money = (value) => new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' }).format(Number(value) || 0)
+  const invoiceBalance = (invoice) => invoice.payment_record_missing || invoice.balance_due === null
+    ? null
+    : Number(invoice.balance_due ?? (Number(invoice.amount || 0) - Number(invoice.amount_paid || 0)))
   const customerName = (id) => { const customer = customers.find((item) => item.id === id); return customer ? (customer.business_name || customer.owner_name || customer.email) : 'Unassigned' }
   const allInvoices = backendState.invoices || []
-  const outstanding = allInvoices.filter((invoice) => invoice.status !== 'Void' && Number(invoice.balance_due ?? (Number(invoice.amount || 0) - Number(invoice.amount_paid || 0))) > 0)
-  const outstandingTotal = outstanding.reduce((total, invoice) => total + Number(invoice.balance_due ?? (Number(invoice.amount || 0) - Number(invoice.amount_paid || 0))), 0)
+  const outstanding = allInvoices.filter((invoice) => invoice.status !== 'Void' && (invoiceBalance(invoice) ?? 0) > 0)
+  const outstandingTotal = outstanding.reduce((total, invoice) => total + invoiceBalance(invoice), 0)
   const recordedTotal = payments.reduce((total, payment) => total + Number(payment.amount || 0), 0)
+  const invoiceHistoryReviewCount = allInvoices.filter((invoice) => invoice.payment_record_missing).length
   const today = new Date()
   today.setHours(0, 0, 0, 0)
   const overdueCount = outstanding.filter((invoice) => invoice.due_date && new Date(`${invoice.due_date}T00:00:00`).getTime() < today.getTime()).length
@@ -1378,6 +1382,7 @@ function OperationalRecords({ backendState, refreshBackend, setOperationNotice }
             <ProfileItem label="Past due invoices" value={String(overdueCount)} />
           </div>
           <p className="form-hint">OverHead records customer invoice balances and payments received. It does not charge cards. The workspace subscription and license are handled separately by Workspace Billing.</p>
+          {invoiceHistoryReviewCount > 0 && <p className="form-hint" role="status">{invoiceHistoryReviewCount} older paid invoice(s) have no receipt history. Their balances need review and are excluded from outstanding totals.</p>}
         </>
       )}
       <div className="queue-filters" role="group" aria-label="Choose records to manage">
@@ -1391,7 +1396,7 @@ function OperationalRecords({ backendState, refreshBackend, setOperationNotice }
       <div className="task-list">
         {records.map((record) => {
           const isInvoice = type === 'invoice'
-          const balance = isInvoice ? Number(record.balance_due ?? (Number(record.amount || 0) - Number(record.amount_paid || 0))) : 0
+          const balance = isInvoice ? invoiceBalance(record) : 0
           const isDerivedInvoiceStatus = isInvoice && ['Partially Paid', 'Paid'].includes(record.status)
           const recordPayments = isInvoice ? payments.filter((payment) => payment.invoice_id === record.id) : []
           const allowedStatuses = nextStatuses[type][record.status] || []
@@ -1414,12 +1419,12 @@ function OperationalRecords({ backendState, refreshBackend, setOperationNotice }
                     {customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.business_name || customer.owner_name || customer.email}</option>)}
                   </select>
                 </label>
-                {isInvoice && <span>{money(balance)} due · {record.payment_count || 0} receipt(s)</span>}
+                {isInvoice && <span>{balance === null ? 'Balance needs review' : `${money(balance)} due · ${record.payment_count || 0} receipt(s)`}</span>}
                 {type !== 'appointment' && <button className="ghost-button" type="button" onClick={() => createPdf(record.id)}>Create PDF</button>}
                 {type === 'quote' && record.status === 'Accepted' && (invoiceAlreadyCreated
                   ? <span>Invoice already created</span>
                   : <button className="primary-action" type="button" disabled={convertingQuoteId === record.id} onClick={() => convertQuote(record)}>{convertingQuoteId === record.id ? 'Creating…' : 'Create invoice'}</button>)}
-                {isInvoice && balance > 0 && record.status !== 'Void' && <button className="ghost-button" type="button" onClick={() => startReceipt(record)}>Record payment received</button>}
+                {isInvoice && balance !== null && balance > 0 && record.status !== 'Void' && <button className="ghost-button" type="button" onClick={() => startReceipt(record)}>Record payment received</button>}
               </div>
               {isInvoice && record.payment_record_missing && <p className="form-hint">This invoice has a prior paid amount without a matching receipt record. Review its history before changing the balance.</p>}
               {isInvoice && receiptDraft?.invoiceId === record.id && (
