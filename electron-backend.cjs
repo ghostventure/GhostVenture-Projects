@@ -10,6 +10,16 @@ const { PDFDocument, StandardFonts, rgb } = require('pdf-lib')
 const { z } = require('zod')
 const { PublicClientApplication } = require('@azure/msal-node')
 const { paymentStatusFor, connectionReadiness, billingErrorMessage } = require('./stripe-connector.cjs')
+const tierPolicy = require('./functions/obs-tier-policy.json')
+const networkFetch = (() => {
+  try {
+    const electronNet = require('electron')?.net
+    if (typeof electronNet?.fetch === 'function') return electronNet.fetch.bind(electronNet)
+  } catch {
+    // Node-only utilities use the standard fetch implementation.
+  }
+  return fetch
+})()
 let stripeSync = { status: 'Not checked', last_synced_at: '', message: '' }
 let stripeSyncPending = null
 
@@ -27,13 +37,17 @@ const registrationSchema = profileSchema.extend({
   email: z.string().trim().email(),
   desktopPassword: z.string().min(12),
   acceptedTerms: z.literal(true),
-  selectedTier: z.enum(['silver', 'gold', 'black', 'cylinder']).default('silver'),
+  selectedTier: z.string().refine((tier) => Object.hasOwn(tierPolicy.plans, tier)).default('silver'),
 })
 
 const passwordResetSchema = z.object({
   email: z.string().trim().email(),
   recoveryPhrase: z.string().trim().min(1),
   newPassword: z.string().min(12),
+})
+
+const passwordResetRequestSchema = z.object({
+  email: z.string().trim().email(),
 })
 
 const userProfileUpdateSchema = z.object({
@@ -146,7 +160,7 @@ const stripeImportSchema = z.object({
   accountId: z.string().trim().optional().default(''),
   businessName: z.string().trim().optional().default(''),
   managerEmail: z.string().trim().email().or(z.literal('')).optional().default(''),
-  purchasedTier: z.enum(['silver', 'gold', 'black', 'cylinder']).optional().default('silver'),
+  purchasedTier: z.string().refine((tier) => Object.hasOwn(tierPolicy.plans, tier)).optional().default('silver'),
   paymentStatus: z.enum(['paid', 'trial', 'past_due', 'canceled']).optional().default('paid'),
   externalCustomerId: z.string().trim().optional().default(''),
   externalSubscriptionId: z.string().trim().optional().default(''),
@@ -196,7 +210,7 @@ const microsoftImportSchema = z.object({
 const paymentRecordSchema = z.object({
   provider: z.enum(['stripe', 'square']),
   managerEmail: z.string().trim().email().or(z.literal('')).optional().default(''),
-  tier: z.enum(['silver', 'gold', 'black', 'cylinder']),
+  tier: z.string().refine((tier) => Object.hasOwn(tierPolicy.plans, tier), 'Choose a tier offered by OBS.'),
   paymentStatus: z.enum(['paid', 'trial', 'past_due', 'canceled']).default('paid'),
   externalCustomerId: z.string().trim().optional().default(''),
   externalSubscriptionId: z.string().trim().optional().default(''),
@@ -206,7 +220,7 @@ const paymentRecordSchema = z.object({
 
 const subscriptionSchema = z.object({
   managerEmail: z.string().trim().email().or(z.literal('')),
-  tier: z.enum(['silver', 'gold', 'black', 'cylinder']),
+  tier: z.string().refine((tier) => Object.hasOwn(tierPolicy.plans, tier), 'Choose a tier offered by OBS.'),
   paymentProvider: z.enum(['stripe', 'manual']).default('manual'),
   paymentStatus: z.enum(['trial', 'paid', 'past_due', 'canceled']).default('paid'),
   externalCustomerId: z.string().trim().optional().default(''),
@@ -249,36 +263,8 @@ const billingProfileSchema = z.object({
   billingPolicyAcknowledged: z.boolean().default(false),
 })
 
-const planDefinitions = {
-  silver: {
-    name: 'Silver',
-    level: 'Basic',
-    maxUsers: 1,
-    maxCustomers: 250,
-    features: ['customers', 'tasks', 'backups', 'support_bundle'],
-  },
-  gold: {
-    name: 'Gold',
-    level: 'Advanced',
-    maxUsers: 3,
-    maxCustomers: 1500,
-    features: ['customers', 'tasks', 'backups', 'support_bundle', 'workflow_jobs', 'legal_acknowledgements', 'roles'],
-  },
-  black: {
-    name: 'Black',
-    level: 'Premium',
-    maxUsers: 10,
-    maxCustomers: 10000,
-    features: ['customers', 'tasks', 'backups', 'support_bundle', 'workflow_jobs', 'legal_acknowledgements', 'roles', 'data_export', 'restore_validation', 'fraud_detection', 'stripe'],
-  },
-  cylinder: {
-    name: 'Cylinder',
-    level: 'Windows Server',
-    maxUsers: 50,
-    maxCustomers: 100000,
-    features: ['customers', 'tasks', 'backups', 'support_bundle', 'workflow_jobs', 'legal_acknowledgements', 'roles', 'data_export', 'restore_validation', 'fraud_detection', 'server_deployment'],
-  },
-}
+// OBS owns tier limits and feature grants; OHD consumes the verified billing entitlement.
+const planDefinitions = tierPolicy.plans
 
 const isCylinderDeployment = () => process.env.OVERHEAD_DEPLOYMENT_MODE === 'cylinder'
 const CYLINDER_EVALUATION_DAYS = 30
@@ -363,7 +349,25 @@ function firebaseError(body, fallback) {
 }
 
 async function firebaseRequest(url, options = {}) {
-  const response = await fetch(url, { ...options, signal: options.signal || AbortSignal.timeout(20000) })
+  const method = String(options.method || 'GET').toUpperCase()
+  const retryable = method === 'GET' || /\/accounts:(signInWithPassword|lookup)(?:\?|$)/.test(url)
+  let response
+  for (let attempt = 0; attempt < (retryable ? 2 : 1); attempt += 1) {
+    try {
+      response = await networkFetch(url, { ...options, signal: options.signal || AbortSignal.timeout(20000) })
+      break
+    } catch (cause) {
+      const transientNetworkFailure = /fetch failed|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND/i.test(`${cause?.message || ''} ${cause?.cause?.code || ''}`)
+      if (!retryable || !transientNetworkFailure) throw cause
+      if (attempt === 1) {
+        const service = url.includes('firestore.googleapis.com') ? 'workspace profile' : 'account'
+        const error = new Error(`Firebase could not load the ${service}. Check your internet connection and try again.`)
+        error.networkCode = cause?.cause?.code || cause?.code || 'NETWORK_ERROR'
+        throw error
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    }
+  }
   const body = await response.json().catch(() => ({}))
   if (!response.ok) throw firebaseError(body, `Firebase request failed (${response.status}).`)
   return body
@@ -374,7 +378,7 @@ async function billingApiRequest(action, payload = {}) {
   if (!activeSession?.firebaseIdToken) {
     throw new Error('Sign out and sign back in with your shared OverHead account before opening billing.')
   }
-  const response = await fetch(firebaseConfig.billingApiUrl, {
+  const response = await networkFetch(firebaseConfig.billingApiUrl, {
     signal: AbortSignal.timeout(20000),
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeSession.firebaseIdToken}` },
@@ -391,7 +395,7 @@ async function cylinderMembersApiRequest(action, payload = {}) {
   if (!activeSession?.firebaseIdToken || !activeSession?.firebaseUid) {
     throw new Error('Sign in with your verified shared Administrator account before connecting Cylinder team accounts to mobile.')
   }
-  const response = await fetch(firebaseConfig.cylinderMembersApiUrl, {
+  const response = await networkFetch(firebaseConfig.cylinderMembersApiUrl, {
     signal: AbortSignal.timeout(25000),
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeSession.firebaseIdToken}` },
@@ -404,7 +408,7 @@ async function cylinderMembersApiRequest(action, payload = {}) {
 
 async function createEmbeddedCheckout(payload = {}) {
   const tier = String(payload.tier || '').toLowerCase()
-  if (!['silver', 'gold', 'black'].includes(tier)) throw new Error('Choose Silver, Gold, or Black before continuing to checkout.')
+  if (!Object.hasOwn(tierPolicy.plans, tier) || tier === 'cylinder') throw new Error('Choose a billing tier offered by OBS before continuing to checkout.')
   return billingApiRequest('checkout', { tier, acceptBillingPolicy: payload.acceptBillingPolicy === true })
 }
 
@@ -428,11 +432,11 @@ async function getRemoteEntitlements() {
   serverEntitlementVerifiedForSession = sessionId
   const remote = { entitlement: sharedEntitlement || {}, license }
   const entitlement = remote.entitlement || {}
-  if (!['silver', 'gold', 'black'].includes(entitlement.tier)) {
+  if (!Object.hasOwn(tierPolicy.plans, entitlement.tier) || entitlement.tier === 'cylinder') {
     const existing = state.subscriptions.find((item) => item.manager_email === activeSession.email)
     if (existing) { existing.payment_status = 'canceled'; syncEntitlements(existing); syncUserLicenses(activeSession.email); persist() }
   }
-  if (['silver', 'gold', 'black'].includes(entitlement.tier)) {
+  if (Object.hasOwn(tierPolicy.plans, entitlement.tier) && entitlement.tier !== 'cylinder') {
     const paymentStatus = paymentStatusFor(entitlement)
     applySubscription({
       managerEmail: activeSession.email,
@@ -618,6 +622,10 @@ async function signInSharedProfile(payload) {
   })
   const emailVerified = Boolean(account.users?.[0]?.emailVerified)
   if (!emailVerified) {
+    await firebaseRequest(`https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=${firebaseConfig.apiKey}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestType: 'VERIFY_EMAIL', idToken: session.idToken }),
+    }).catch(() => undefined)
     return { verificationRequired: true, email, delivery: { channel: 'firebase-link' } }
   }
   const sharedProfile = await readFirestoreDocument(`profiles/${session.localId}`, session.idToken)
@@ -644,6 +652,23 @@ async function signInSharedProfile(payload) {
   const user = syncSharedProfile(sharedProfile, session.localId, emailVerified)
   recordAudit('auth.shared_sign_in', 'Shared Firebase desktop sign-in completed', { email, workspaceId: user.workspace_id, accessLane: accessLane || 'standard' }, email)
   return synchronizeCustomersAfterSignIn(startSession(user, { firebaseIdToken: session.idToken, firebaseUid: session.localId }))
+}
+
+async function requestSharedPasswordReset(payload = {}) {
+  const { email } = passwordResetRequestSchema.parse(payload)
+  try {
+    await firebaseRequest(`https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=${firebaseConfig.apiKey}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestType: 'PASSWORD_RESET', email: email.toLowerCase() }),
+    })
+  } catch (error) {
+    const message = String(error?.message || '')
+    if (!/EMAIL_NOT_FOUND|USER_NOT_FOUND/i.test(message)) {
+      throw new Error(/INVALID_EMAIL/i.test(message) ? 'Enter a valid email address.' : 'The password reset email could not be requested. Check your connection and try again.')
+    }
+  }
+  return { requested: true }
 }
 
 async function registerSharedProfile(payload) {
@@ -1109,6 +1134,9 @@ async function createStaffAccount(payload = {}) {
   requireRole(['Owner'], 'staff account creation')
   requireFeature('roles')
   const input = staffInviteSchema.parse(payload)
+  const plan = currentPlan()
+  const managedProfiles = state.userProfiles.filter((user) => (user.manager_email || user.email) === activeSession.email)
+  if (managedProfiles.length >= plan.maxUsers) throw new Error(`${plan.name} allows up to ${plan.maxUsers} workspace profiles.`)
   const email = input.email.toLowerCase()
   if (state.userProfiles.find((item) => item.email.toLowerCase() === email)) {
     throw new Error('That username is already registered on this computer.')
@@ -1634,7 +1662,10 @@ function assignOperationalCustomer(payload = {}) {
 
 function listUserProfiles() {
   requireSession('user profile viewing')
-  return state.userProfiles.map((user) => ({
+  const profiles = activeSession.role === 'Owner'
+    ? state.userProfiles
+    : state.userProfiles.filter((user) => user.email === activeSession.email || user.manager_email === activeSession.email)
+  return profiles.map((user) => ({
     id: user.id,
     owner_name: user.owner_name,
     business_name: user.business_name,
@@ -1650,7 +1681,6 @@ function listUserProfiles() {
     status: user.status || 'Active',
     email_verified: user.email_verified !== false,
     email_verified_at: user.email_verified_at || '',
-    recovery_hint: user.recovery_hint,
     last_sign_in: user.last_sign_in,
     created_at: user.created_at,
     updated_at: user.updated_at,
@@ -1772,13 +1802,15 @@ function createApprovalRequest(payload = {}) {
 }
 
 function decideApprovalRequest(payload = {}) {
-  requireRole(['Owner'], 'management approval')
+  requireRole(['Owner', 'Front Desk'], 'management approval')
   const input = approvalDecisionSchema.parse(payload)
   const request = state.approvalRequests.find((item) => item.id === input.approvalId)
   if (!request) throw new Error('Approval request not found.')
   if (request.manager_email !== activeSession.email && activeSession.role !== 'Owner') {
     throw new Error('Only the assigned manager can decide this request.')
   }
+  if (request.status !== 'Pending') throw new Error('This approval request has already been decided.')
+  if (input.decision === 'Rejected' && !input.notes.trim()) throw new Error('Add a brief reason before rejecting this request.')
   request.status = input.decision
   request.decision_notes = input.notes
   request.decided_by = activeSession.email
@@ -1980,7 +2012,7 @@ async function microsoftAccessToken(connection) {
 }
 
 async function microsoftGet(url, accessToken) {
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } })
+  const response = await networkFetch(url, { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' } })
   const body = await response.text()
   let data = {}
   try { data = body ? JSON.parse(body) : {} } catch { data = { message: body } }
@@ -3544,6 +3576,7 @@ module.exports = {
   registerSharedProfile,
   registerCustomerAccess,
   signInSharedProfile,
+  requestSharedPasswordReset,
   importSquareSnapshot,
   importStripeSnapshot,
   applyPaymentRecord,

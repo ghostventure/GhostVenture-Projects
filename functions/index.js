@@ -6,6 +6,7 @@ const { getAuth } = require('firebase-admin/auth')
 const { getFirestore, FieldValue } = require('firebase-admin/firestore')
 const Stripe = require('stripe')
 const crypto = require('crypto')
+const tierPolicy = require('./obs-tier-policy.json')
 
 initializeApp()
 
@@ -75,7 +76,7 @@ async function syncWorkspaceLicenses(workspaceId) {
   await db.runTransaction(async batch => {
   const billing = (await batch.get(db.doc(`workspaces/${workspaceId}/billing/current`))).data() || {}
   const tier = billing.tier, subscriptionId = billing.stripe_subscription_id || ''
-  if (!['silver', 'gold', 'black'].includes(tier)) return
+  if (!Object.hasOwn(tierPolicy.plans, tier) || tier === 'cylinder') return
   const status = billing.status === 'active' ? 'Active' : billing.status === 'trialing' ? 'Trial' : billing.status === 'past_due' ? 'Past due' : 'Suspended'
   const people = await batch.get(db.collection('profiles').where('workspace_id', '==', workspaceId))
   if (people.size > 450) throw new Error('Workspace exceeds the atomic license update limit.')
@@ -101,7 +102,7 @@ async function applyStripeEvent(event) {
   const supported = ['checkout.session.completed', 'invoice.paid', 'invoice.payment_failed', 'customer.subscription.updated', 'customer.subscription.deleted']
   if (!supported.includes(event.type)) return
   const workspaceId = workspaceFromEvent(event), tier = tierFromEvent(event)
-  if (!workspaceId || workspaceId.includes('/') || !['silver', 'gold', 'black'].includes(tier)) return
+  if (!workspaceId || workspaceId.includes('/') || !Object.hasOwn(tierPolicy.plans, tier) || tier === 'cylinder') return
   const object = event.data.object
   const subscriptionId = String(object.subscription?.id || object.subscription || object.parent?.subscription_details?.subscription || (event.type.startsWith('customer.subscription.') ? object.id : '') || '')
   if (!subscriptionId.startsWith('sub_')) return
@@ -231,7 +232,7 @@ exports.billingApi = onRequest({
     }
     if (body.action === 'checkout') {
       const tier = String(body.tier || '').toLowerCase()
-      if (!prices[tier]) return json(res, 400, { error: 'Choose Silver, Gold, or Black.' })
+      if (!Object.hasOwn(tierPolicy.plans, tier) || tier === 'cylinder' || !prices[tier]) return json(res, 400, { error: 'Choose an available billing tier.' })
       if (body.acceptBillingPolicy !== true) return json(res, 400, { error: 'Acknowledge the Subscription Billing & Authorization Policy before checkout.' })
       const attempt = crypto.randomUUID()
       const current = await db.runTransaction(async tx => {

@@ -9,6 +9,7 @@ const backend = require('./electron-backend.cjs')
 let mainWindow = null
 let billingWindow = null
 let openBillingOnReady = false
+const billingOnlyLaunch = process.argv.includes('--billing')
 let lockTimer = null
 let backendInitError = ''
 let tray = null
@@ -22,6 +23,8 @@ const platformUpdatePath = process.platform === 'linux' ? '/linux' : ''
 const UPDATE_FEED_URL = process.env.OVERHEAD_UPDATE_URL || (process.platform === 'linux' && DEPLOYMENT_MODE !== 'cylinder'
   ? 'https://github.com/ghostventure/GhostVenture-Projects/releases/download/overhead-linux-latest'
   : `https://overhead-office.web.app/updates${DEPLOYMENT_MODE === 'cylinder' ? '/cylinder' : platformUpdatePath}`)
+const GITHUB_RELEASES_API = 'https://api.github.com/repos/ghostventure/GhostVenture-Projects/releases?per_page=100'
+const GITHUB_RELEASES_PAGE = 'https://github.com/ghostventure/GhostVenture-Projects/releases'
 const STARTUP_UPDATE_TIMEOUT_MS = 2500
 const STARTUP_RECOVERY_HTML = 'data:text/html;charset=utf-8,' + encodeURIComponent([
   '<!doctype html><html><head><meta charset="utf-8"><title>OverHead Recovery</title>',
@@ -185,7 +188,80 @@ function isTrustedSender(event) {
   }
 }
 
-function createBillingWindow(tier = '') {
+function billingBundleProblems() {
+  const problems = []
+  const appPage = path.join(__dirname, 'dist', 'index.html')
+  const billingPreload = path.join(__dirname, 'billing-preload.cjs')
+  const tierPolicy = path.join(__dirname, 'functions', 'obs-tier-policy.json')
+  if (!fs.existsSync(appPage)) problems.push('Billing application page')
+  if (!fs.existsSync(billingPreload)) problems.push('Billing secure bridge')
+  if (!fs.existsSync(tierPolicy)) problems.push('OBS tier policy')
+  if (fs.existsSync(appPage)) {
+    const html = fs.readFileSync(appPage, 'utf8')
+    const assets = [...html.matchAll(/(?:src|href)=["']([^"']+\.(?:js|css))(?:\?[^"']*)?["']/g)].map((match) => match[1])
+    if (!assets.length || assets.some((asset) => {
+      const relativeAsset = asset.replace(/^\/+/, '')
+      const absoluteAsset = path.resolve(__dirname, 'dist', relativeAsset)
+      return !absoluteAsset.startsWith(`${path.resolve(__dirname, 'dist')}${path.sep}`) || !fs.existsSync(absoluteAsset)
+    })) problems.push('Billing application assets')
+  }
+  return problems
+}
+
+async function billingInstallResource() {
+  const fallback = { url: GITHUB_RELEASES_PAGE, name: 'OverHead GitHub releases' }
+  try {
+    const response = await fetch(GITHUB_RELEASES_API, {
+      headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+      signal: AbortSignal.timeout(5000),
+    })
+    if (!response.ok) return fallback
+    const releases = await response.json()
+    if (process.platform === 'win32') {
+      const installManager = releases.find((release) => !release.draft && !release.prerelease && /overhead install manager/i.test(release.name || '')
+        && release.assets?.some((asset) => /^OverHead-Install-Manager\.exe$/i.test(asset.name)))
+      if (installManager) {
+        const managerUrl = new URL(installManager.html_url)
+        if (managerUrl.hostname === 'github.com' && managerUrl.pathname.startsWith('/ghostventure/GhostVenture-Projects/releases/')) {
+          return { url: managerUrl.toString(), name: `${installManager.name} (OverHead-Install-Manager.exe)` }
+        }
+      }
+    }
+    const matches = (releases || []).filter((release) => !release.draft && !release.prerelease && /overhead desktop|overhead linux/i.test(release.name || ''))
+    const platformAsset = process.platform === 'linux'
+      ? (asset) => /\.AppImage$/i.test(asset.name) || /\.tar\.gz$/i.test(asset.name)
+      : process.platform === 'win32'
+        ? (asset) => /OverHead-Setup-.*\.exe$/i.test(asset.name)
+        : () => false
+    const release = matches.find((candidate) => candidate.assets?.some(platformAsset))
+    if (!release) return fallback
+    const asset = release.assets.find(platformAsset)
+    const safeUrl = new URL(release.html_url)
+    if (safeUrl.hostname !== 'github.com' || !safeUrl.pathname.startsWith('/ghostventure/GhostVenture-Projects/releases/')) return fallback
+    return { url: safeUrl.toString(), name: `${release.name} (${asset.name})` }
+  } catch (error) {
+    log.warn('OverHead checked GitHub for Billing repair resources but could not reach the release API', error)
+    return fallback
+  }
+}
+
+async function offerBillingRepair(problems) {
+  const resource = await billingInstallResource()
+  const choice = await dialog.showMessageBox(mainWindow && !mainWindow.isDestroyed() ? mainWindow : null, {
+    type: 'warning',
+    title: 'Billing module needs repair',
+    message: 'The Billing module is incomplete in this OverHead installation.',
+    detail: `The manager checked GitHub for a compatible OverHead repair resource. Found: ${resource.name}. Missing: ${problems.join(', ')}. OBS is installed as part of OverHead, so this resource repairs the full application bundle.`,
+    buttons: ['Open GitHub repair resource', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  })
+  if (choice.response === 0) await shell.openExternal(resource.url)
+  return resource
+}
+
+async function createBillingWindow(tier = '') {
   const requestedTier = ['silver', 'gold', 'black'].includes(String(tier).toLowerCase()) ? String(tier).toLowerCase() : ''
   const query = { module: 'billing', ...(requestedTier ? { tier: requestedTier } : {}) }
   if (billingWindow && !billingWindow.isDestroyed()) {
@@ -196,7 +272,11 @@ function createBillingWindow(tier = '') {
     return billingWindow
   }
   const appPage = path.join(__dirname, 'dist', 'index.html')
-  if (!fs.existsSync(appPage)) throw new Error('OverHead Billing files are missing. Rebuild or reinstall OverHead and try again.')
+  const bundleProblems = billingBundleProblems()
+  if (bundleProblems.length) {
+    await offerBillingRepair(bundleProblems)
+    throw new Error('Billing could not open because its OverHead application bundle is incomplete. The manager checked GitHub for a compatible repair resource.')
+  }
   billingWindow = new BrowserWindow({
     width: 1120,
     height: 860,
@@ -215,6 +295,7 @@ function createBillingWindow(tier = '') {
     },
   })
   try { billingWindow.setContentProtection(true) } catch (error) { log.warn('OverHead Billing could not enable window content protection', error) }
+  billingWindow.webContents.once('did-finish-load', markLaunchHealthy)
   billingWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (openAllowedExternal(url)) shell.openExternal(url)
     return { action: 'deny' }
@@ -250,6 +331,7 @@ function trustedHandler(handler) {
         channel: event.type || 'invoke',
         senderUrl: event.senderFrame?.url || 'unknown sender',
         message: error?.message || String(error),
+        networkCode: error?.networkCode || error?.cause?.code || '',
       })
       throw error
     }
@@ -494,9 +576,8 @@ if (!singleInstanceLock) {
 if (singleInstanceLock) {
   app.on('second-instance', (_event, commandLine) => {
     if (commandLine.includes('--billing')) {
-      if (appReady) createBillingWindow()
+      if (appReady) void createBillingWindow().catch((error) => log.error('Billing module could not open after GitHub repair check', error))
       else openBillingOnReady = true
-      focusMainWindow()
       return
     }
     if (!focusMainWindow()) log.info(`OverHead second launch received before startup completed (ready: ${appReady}).`)
@@ -536,6 +617,7 @@ if (singleInstanceLock) app.whenReady().then(async () => {
     ipcMain.handle('auth:register', trustedHandler((_event, payload) => backend.registerSharedProfile(payload)))
     ipcMain.handle('auth:register-customer', trustedHandler((_event, payload) => backend.registerCustomerAccess(payload)))
     ipcMain.handle('auth:sign-in', trustedHandler((_event, payload) => backend.signInSharedProfile(payload)))
+    ipcMain.handle('auth:request-password-reset', trustedHandler((_event, payload) => backend.requestSharedPasswordReset(payload)))
     ipcMain.handle('auth:remembered-sign-in', trustedHandler(() => backend.getRememberedSignIn()))
     ipcMain.handle('auth:resume-session', trustedHandler(() => backend.resumeRememberedSession()))
     ipcMain.handle('auth:verify-email', trustedHandler((_event, payload) => backend.verifyEmail(payload)))
@@ -598,10 +680,13 @@ if (singleInstanceLock) app.whenReady().then(async () => {
     ipcMain.handle('square:list-connections', trustedHandler(() => backend.listSquareConnections()))
     ipcMain.handle('square:list-imports', trustedHandler(() => backend.listSquareImports()))
     ipcMain.handle('billing:create-embedded-checkout', trustedHandler((_event, payload) => backend.createEmbeddedCheckout(payload)))
-  ipcMain.handle('billing:open-module', trustedHandler((_event, tier) => { createBillingWindow(tier); return { opened: true } }))
+  ipcMain.handle('billing:open-module', trustedHandler(async (_event, tier) => {
+    await createBillingWindow(tier)
+    return { opened: true }
+  }))
   ipcMain.handle('billing:close-module', trustedHandler((event) => {
     if (event.sender === billingWindow?.webContents) billingWindow.close()
-    focusMainWindow()
+    if (mainWindow && !mainWindow.isDestroyed()) focusMainWindow()
     return { closed: true }
   }))
   ipcMain.handle('billing:confirm-checkout', trustedHandler(async (event, tier) => {
@@ -622,10 +707,13 @@ if (singleInstanceLock) app.whenReady().then(async () => {
   ipcMain.handle('billing:return-to-overhead', trustedHandler((event, details = {}) => {
     if (event.sender !== billingWindow?.webContents) throw new Error('Only the Billing window can return a completed transaction.')
     const tier = ['silver', 'gold', 'black'].includes(details.tier) ? details.tier : ''
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('billing:transaction-complete', { tier })
-    if (billingWindow && !billingWindow.isDestroyed()) billingWindow.close()
-    focusMainWindow()
-    return { returned: true }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('billing:transaction-complete', { tier })
+      if (billingWindow && !billingWindow.isDestroyed()) billingWindow.close()
+      focusMainWindow()
+      return { returned: true }
+    }
+    return { returned: false, standalone: true }
   }))
     ipcMain.handle('billing:start-free-gold-trial', trustedHandler(() => backend.startFreeGoldTrial()))
     ipcMain.handle('billing:cancel-with-unused-time-refund', trustedHandler(() => backend.cancelSubscriptionWithUnusedTimeRefund()))
@@ -666,12 +754,17 @@ if (singleInstanceLock) app.whenReady().then(async () => {
     ipcMain.handle('updater:status', trustedHandler(() => updaterStatus()))
     ipcMain.handle('updater:install', trustedHandler(() => installDownloadedUpdate()))
     ipcMain.handle('app:power-cycle', trustedHandler(() => powerCycle()))
-    createWindow()
-    createTray()
+    if (!billingOnlyLaunch) {
+      createWindow()
+      createTray()
+    }
     appReady = true
-    if (openBillingOnReady || process.argv.includes('--billing')) createBillingWindow()
+    if (openBillingOnReady || billingOnlyLaunch) void createBillingWindow().catch((error) => log.error('Billing module could not open after GitHub repair check', error))
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+      if (BrowserWindow.getAllWindows().length === 0) {
+        if (billingOnlyLaunch) void createBillingWindow().catch((error) => log.error('Billing module could not open after GitHub repair check', error))
+        else createWindow()
+      }
     })
 }).catch((error) => {
   showStartupRecovery(`OverHead could not complete startup: ${error?.message || String(error)}`)

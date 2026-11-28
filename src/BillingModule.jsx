@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { CreditCard, LockKeyhole, RefreshCw, ShieldCheck } from 'lucide-react'
+import tierPolicy from '../functions/obs-tier-policy.json'
 import './BillingModule.css'
 
-const plans = [
-  { id: 'silver', name: 'Silver', price: '$59', summary: 'Core office control for a solo owner or lean front desk.', includes: ['1 owner profile', '250 customers', 'Task queue and backups'] },
-  { id: 'gold', name: 'Gold', price: '$129', summary: 'Workflow and role depth for a busy service office.', includes: ['3 staff profiles', '1,500 customers', 'Workflow automation'] },
-  { id: 'black', name: 'Black', price: '$299', summary: 'Higher-volume protection, recovery, and access controls.', includes: ['10 staff profiles', '10,000 customers', 'Audit ledger and concierge setup'] },
-]
+const plans = Object.entries(tierPolicy.plans)
+  .filter(([id]) => id !== 'cylinder')
+  .map(([id, plan]) => ({ id, ...plan, price: String(plan.price || '').replace('/mo', '') }))
 
 const emptyProfile = {
   managerEmail: '', legalName: '', billingEmail: '', phone: '',
@@ -46,10 +45,15 @@ function formatStatus(value) {
 
 function tierFromLaunchUrl() {
   const tier = new URLSearchParams(window.location.search).get('tier') || ''
-  return ['silver', 'gold', 'black'].includes(tier) ? tier : ''
+  return Object.hasOwn(tierPolicy.plans, tier) && tier !== 'cylinder' ? tier : ''
 }
 
 export default function BillingModule() {
+  const [isSignedIn, setIsSignedIn] = useState(false)
+  const [loginEmail, setLoginEmail] = useState('')
+  const [loginPassword, setLoginPassword] = useState('')
+  const [showReset, setShowReset] = useState(false)
+  const [authBusy, setAuthBusy] = useState(false)
   const [profile, setProfile] = useState(emptyProfile)
   const [entitlement, setEntitlement] = useState(null)
   const [license, setLicense] = useState(null)
@@ -67,30 +71,65 @@ export default function BillingModule() {
     setError('')
     try {
       const api = window.overheadBilling
-      if (!api) throw new Error('The secure OverHead billing bridge is unavailable. Close this window and reopen Billing from OverHead.')
+      if (!api) throw new Error('The secure Billing service is unavailable in this build. Update and reopen the Billing application.')
       const results = await Promise.allSettled([api.getEntitlements(), api.getActivity(), api.getProfile()])
       const failure = results.find((result) => result.status === 'rejected')
       if (failure) throw failure.reason
       const [remote, ledger, savedProfile] = results.map((result) => result.value)
+      setIsSignedIn(true)
       const current = remote?.entitlement || {}
       setEntitlement(current)
       setLicense(remote?.license || null)
       setActivity(Array.isArray(ledger?.events) ? ledger.events : [])
       if (savedProfile) setProfile((previous) => ({ ...profileFromStored(savedProfile), freeTrialPolicyAcknowledged: previous.freeTrialPolicyAcknowledged }))
-      if (!requestedTier && ['silver', 'gold', 'black'].includes(current.tier)) setSelectedTier(current.tier)
+      if (!requestedTier && Object.hasOwn(tierPolicy.plans, current.tier) && current.tier !== 'cylinder') setSelectedTier(current.tier)
       setLastChecked(new Date().toLocaleString())
     } catch (cause) {
       const message = cause?.message || ''
       setError(/sign in is required|sign in with your shared/i.test(message)
-        ? 'Sign in as the workspace owner in OverHead’s main window, then refresh Billing here.'
+        ? 'Sign in with your workspace account to continue.'
         : message || 'Billing information could not be loaded. Check your connection and try again.')
     }
   }, [requestedTier])
 
   useEffect(() => {
     window.scrollTo(0, 0)
-    refresh()
-  }, [refresh])
+  }, [])
+
+  async function signIn() {
+    setAuthBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const result = await window.overheadBilling.signIn({ email: loginEmail, desktopPassword: loginPassword, accessLane: 'team' })
+      if (result?.verificationRequired) throw new Error('Verify this email address using the link sent to your inbox, then sign in again.')
+      if (result?.role !== 'Owner') throw new Error('Billing access is limited to the workspace administrator account.')
+      setLoginPassword('')
+      setIsSignedIn(true)
+      await refresh()
+    } catch (cause) {
+      setError(cause?.message === 'fetch failed'
+        ? 'Could not reach Firebase. Check your internet connection and try again.'
+        : cause?.message || 'Sign-in failed. Check your email and password, then try again.')
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  async function requestPasswordReset() {
+    setAuthBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      await window.overheadBilling.requestPasswordReset({ email: loginEmail })
+      setNotice('If an account uses that email, Firebase will send a password reset link. Check your inbox and spam folder.')
+      setShowReset(false)
+    } catch (cause) {
+      setError(cause?.message || 'The password reset email could not be requested. Check your connection and try again.')
+    } finally {
+      setAuthBusy(false)
+    }
+  }
 
   function updateProfile(key, value) {
     setProfile((current) => ({ ...current, [key]: value }))
@@ -160,8 +199,10 @@ export default function BillingModule() {
       setEntitlement(result.entitlement)
       setLicense(result.license || null)
       setPendingTransactionTier('')
-      setNotice(`${tier[0].toUpperCase()}${tier.slice(1)} is active and saved. Returning to OverHead…`)
-      await window.overheadBilling.returnToOverhead({ tier })
+      const returnResult = await window.overheadBilling.returnToOverhead({ tier })
+      setNotice(returnResult?.standalone
+        ? `${tier[0].toUpperCase()}${tier.slice(1)} is active and saved to your workspace.`
+        : `${tier[0].toUpperCase()}${tier.slice(1)} is active and saved. Returning to OverHead…`)
     } catch (cause) {
       setPendingTransactionTier(tier)
       setError(cause?.message || 'Payment completed, but the plan could not be confirmed yet. Retry the plan sync in a moment.')
@@ -177,6 +218,23 @@ export default function BillingModule() {
   }, [finalizeTransaction, selectedTier])
 
   const currentTier = plans.find((plan) => plan.id === entitlement?.tier) || plans[0]
+
+  if (!isSignedIn) {
+    return <main className="billing-module billing-auth-shell">
+      <header className="billing-topbar"><div className="billing-brand-mark"><CreditCard size={21} /></div><div className="billing-title"><strong>OverHead</strong><span>WORKSPACE BILLING</span></div></header>
+      <section className="billing-auth-card">
+        <span className="billing-eyebrow">SECURE ACCOUNT ACCESS</span>
+        <h1>{showReset ? 'Reset your password' : 'Sign in to billing'}</h1>
+        <p>{showReset ? 'Enter your workspace email. Firebase will send a secure reset link if an account matches.' : 'Sign in with the workspace administrator account to manage plans and payments.'}</p>
+        <label className="billing-field"><span>Email address</span><input type="email" autoComplete="username" value={loginEmail} onChange={(event) => setLoginEmail(event.target.value)} /></label>
+        {!showReset && <label className="billing-field"><span>Password</span><input type="password" autoComplete="current-password" value={loginPassword} onChange={(event) => setLoginPassword(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') signIn() }} /></label>}
+        {(error || notice) && <div className={`billing-message ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}>{error || notice}</div>}
+        {showReset
+          ? <><button className="button-primary" disabled={authBusy} onClick={requestPasswordReset}>{authBusy ? 'Sending…' : 'Send password reset link'}</button><button className="text-action" disabled={authBusy} onClick={() => { setError(''); setNotice(''); setShowReset(false) }}>Return to sign in</button></>
+          : <><button className="button-primary" disabled={authBusy} onClick={signIn}>{authBusy ? 'Signing in…' : 'Sign in'}</button><button className="text-action" disabled={authBusy} onClick={() => { setError(''); setNotice(''); setShowReset(true) }}>Forgot password?</button></>}
+      </section>
+    </main>
+  }
 
   return (
     <main className="billing-module">

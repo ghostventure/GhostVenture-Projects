@@ -1,0 +1,8 @@
+{
+  "plans": {
+    "silver": { "name": "Silver", "level": "Basic", "maxUsers": 1, "maxCustomers": 250, "features": ["customers", "tasks", "backups", "support_bundle"], "price": "$59/mo", "summary": "Basic office control priced for one small shop that needs order without adding five subscriptions.", "includes": ["1 owner profile", "250 customer records", "Task queue", "Basic backups", "Support bundle"] },
+    "gold": { "name": "Gold", "level": "Advanced", "maxUsers": 3, "maxCustomers": 1500, "features": ["customers", "tasks", "backups", "support_bundle", "workflow_jobs", "legal_acknowledgements", "roles"], "price": "$129/mo", "summary": "Advanced workflow support for offices that would otherwise stack scheduling, CRM, and helpdesk tools.", "includes": ["3 staff profiles", "1,500 customer records", "Workflow automation", "Legal center", "Priority support"] },
+    "black": { "name": "Black", "level": "Premium", "maxUsers": 10, "maxCustomers": 10000, "features": ["customers", "tasks", "backups", "support_bundle", "workflow_jobs", "legal_acknowledgements", "roles", "data_export", "restore_validation", "fraud_detection", "stripe"], "price": "$299/mo", "summary": "Premium protection and recovery for sensitive records, higher-volume offices, and white-glove setup.", "includes": ["10 staff profiles", "10,000 customer records", "Encrypted local store", "Audit ledger", "Concierge setup"] },
+    "cylinder": { "name": "Cylinder", "level": "Windows Server", "maxUsers": 50, "maxCustomers": 100000, "features": ["customers", "tasks", "backups", "support_bundle", "workflow_jobs", "legal_acknowledgements", "roles", "data_export", "restore_validation", "fraud_detection", "server_deployment"] }
+  }
+}

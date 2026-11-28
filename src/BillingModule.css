@@ -1,4 +1,10 @@
 .billing-module,.billing-module * { box-sizing: border-box; }
+.billing-auth-shell { min-height: 100vh; display: flex; flex-direction: column; }
+.billing-auth-card { width: min(440px, calc(100% - 36px)); margin: auto; padding: 30px; display: flex; flex-direction: column; gap: 14px; border: 1px solid #293a40; border-radius: 14px; background: #121c22; box-shadow: 0 16px 45px #00000035; }
+.billing-auth-card h1 { margin: -5px 0 0; color: #edf4f4; font: 750 25px 'Segoe UI',system-ui,sans-serif; }
+.billing-auth-card > p { margin: 0 0 6px; color: #a3b2b3; font-size: 12px; line-height: 1.55; }
+.billing-auth-card > .button-primary,.billing-auth-card > .text-action { width: 100%; min-height: 40px; }
+.billing-auth-card > .text-action { margin-top: -5px; }
 .billing-module { min-width: 720px; min-height: 100vh; color: #28333b; background: #f3f6f7; font-family: Inter, 'Segoe UI', system-ui, sans-serif; font-synthesis: none; }
 .billing-module button,.billing-module input { font: inherit; }
 .billing-module button { cursor: pointer; }

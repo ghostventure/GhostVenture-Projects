@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('overheadBackend', {
   register: (payload) => ipcRenderer.invoke('auth:register', payload),
   registerCustomerAccess: (payload) => ipcRenderer.invoke('auth:register-customer', payload),
   signIn: (payload) => ipcRenderer.invoke('auth:sign-in', payload),
+  requestPasswordReset: (payload) => ipcRenderer.invoke('auth:request-password-reset', payload),
   rememberedSignIn: () => ipcRenderer.invoke('auth:remembered-sign-in'),
   resumeSession: () => ipcRenderer.invoke('auth:resume-session'),
   verifyEmail: (payload) => ipcRenderer.invoke('auth:verify-email', payload),

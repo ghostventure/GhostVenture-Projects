@@ -1,6 +1,8 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('overheadBilling', {
+  signIn: (payload) => ipcRenderer.invoke('auth:sign-in', payload),
+  requestPasswordReset: (payload) => ipcRenderer.invoke('auth:request-password-reset', payload),
   getEntitlements: () => ipcRenderer.invoke('billing:get-entitlements'),
   getActivity: () => ipcRenderer.invoke('billing:get-activity'),
   getProfile: () => ipcRenderer.invoke('billing:get-active-profile'),

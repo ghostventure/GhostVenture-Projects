@@ -31,6 +31,8 @@ The current Windows build includes a local desktop sign-in/onboarding surface, l
 - **OverHead Cylinder 0.3.4:** separate deployment for Windows Server and Windows IoT only. It uses its own application identity, local data directory, updater channel, and Cylinder tier. It will exit on standard Windows editions. Each server workspace gets one 30-day, no-card evaluation; continued paid use requires a separate commercial activation rather than the standard desktop checkout.
 - **OverHead for Mac 0.1.4:** native SwiftUI workspace. The Mac source now includes a separate Billing companion module for OverHead subscriber plan metadata, licensing, and subscriber billing profiles. The companion does not process subscribers' customer invoices or payments. Paid checkout is not active in the Mac module, and the existing public Mac archive has not been repackaged with this work. See [`docs/overhead-billing-module.md`](docs/overhead-billing-module.md) and the [metadata contract](macOS/OverHeadNative/BILLING_MODULE_METADATA.md).
 
+For the desktop billing boundary, shared tier policy, and Billing module recovery behavior, see [`docs/billing-ownership-and-recovery.md`](docs/billing-ownership-and-recovery.md). OverHead handles each business's customer quotes and invoices; the Billing module handles the workspace owner's OverHead subscription and licenses.
+
 See `docs/cylinder-deployment.md` for server/IoT deployment, updates, and compatibility details.
 
 ## Shared browser and desktop access

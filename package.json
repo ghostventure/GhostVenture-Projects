@@ -40,6 +40,7 @@
       "electron-main.cjs",
       "electron-server-main.cjs",
       "electron-backend.cjs",
+      "functions/obs-tier-policy.json",
       "billing-preload.cjs",
       "stripe-connector.cjs",
       "electron-preload.cjs",

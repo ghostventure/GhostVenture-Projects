@@ -31,7 +31,7 @@ import {
 } from 'lucide-react'
 import { workflowBoilerplates } from './boilerplates'
 import { customerDatabaseSchema } from './customerDatabase'
-import { complianceBadges, helpArticles, legalDocuments, marketableFeatures, planTiers, supportChannels } from './productBlueprint'
+import { complianceBadges, helpArticles, isPlanUnlocked, legalDocuments, marketableFeatures, planTiers, supportChannels } from './productBlueprint'
 import { themes } from './themes'
 import './App.css'
 
@@ -46,8 +46,8 @@ const navSections = [
   { id: 'tools', label: 'Tools', detail: 'PDFs, exports, utilities', icon: BriefcaseBusiness },
   { id: 'accounts', label: 'Accounts', detail: 'Users, roles, manager profiles', icon: UserRoundCog },
   { id: 'licenses', label: 'Licenses', detail: 'User subscriptions and OverHead team access', icon: BadgeCheck },
-  { id: 'plans', label: 'Plans', detail: 'Price, billing, access', icon: BadgeCheck },
-  { id: 'payments', label: 'Payments', detail: 'Stripe verify, import data', icon: ReceiptText },
+  { id: 'plans', label: 'Workspace Plan', detail: 'Subscription tier and access', icon: BadgeCheck },
+  { id: 'payments', label: 'Workspace Billing', detail: 'Account subscription and license activity', icon: ReceiptText },
   { id: 'square', label: 'Square', detail: 'Browser verify, import data', icon: PanelTopOpen },
   { id: 'security', label: 'Security', detail: 'Recovery, privacy, compliance', icon: ShieldCheck },
   { id: 'settings', label: 'Settings', detail: 'Themes, toggles, backup', icon: Settings2 },
@@ -75,7 +75,7 @@ const modules = [
   { id: 'schedule', label: 'Scheduling', icon: CalendarDays, status: 'Template', owner: 'Front desk', summary: 'Create scheduling work and reminders from the live work queue.' },
   { id: 'answers', label: 'Customer Answers', icon: MessageSquareText, status: 'Template', owner: 'Support', summary: 'Use this as a repeatable support-response and follow-up standard.' },
   { id: 'quotes', label: 'Quotes', icon: FileText, status: 'Template', owner: 'Owner', summary: 'Create a reviewable quote workflow and assign the next action.' },
-  { id: 'invoices', label: 'Invoices', icon: ReceiptText, status: 'Template', owner: 'Bookkeeper', summary: 'Track invoice follow-up work through the live queue and support records.' },
+  { id: 'invoices', label: 'Client Invoices', icon: ReceiptText, status: 'Template', owner: 'Bookkeeper', summary: 'Create customer invoices and track their payment status in the OverHead work queue.' },
   { id: 'followup', label: 'Follow-up', icon: MailCheck, status: 'Template', owner: 'Owner', summary: 'Create a customer follow-up task with a responsible owner.' },
 ]
 
@@ -273,7 +273,7 @@ function App() {
   useEffect(() => {
     if (!window.overheadDesktop?.onBillingTransactionComplete) return undefined
     return window.overheadDesktop.onBillingTransactionComplete(async ({ tier } = {}) => {
-      if (['silver', 'gold', 'black'].includes(tier)) setActivePlan(tier)
+      if (planTiers.some((plan) => plan.id === tier)) setActivePlan(tier)
       setActiveSection('overview')
       const refreshed = await refreshBackend({ signedIn: true })
       setOperationNotice(refreshed
@@ -440,6 +440,7 @@ function App() {
         verification={verification}
         setVerification={setVerification}
         verifyEmail={verifyEmail}
+        requestPasswordReset={window.overheadBackend?.requestPasswordReset}
       />
     )
   }
@@ -857,7 +858,7 @@ function SplashScreen({ theme }) {
   )
 }
 
-function LoginScreen({ draftSession, updateDraft, signIn, theme, setTheme, backendError, authMode, setAuthMode, activePlan, setActivePlan, verification, setVerification, verifyEmail }) {
+function LoginScreen({ draftSession, updateDraft, signIn, theme, setTheme, backendError, authMode, setAuthMode, activePlan, setActivePlan, verification, setVerification, verifyEmail, requestPasswordReset }) {
   const isCreate = authMode === 'create'
   const isTeam = authMode === 'team' || authMode === 'manager' || authMode === 'staff' || authMode === 'sign-in'
   const isCustomer = authMode === 'customer' || authMode === 'customer-enroll'
@@ -865,6 +866,22 @@ function LoginScreen({ draftSession, updateDraft, signIn, theme, setTheme, backe
   const isPlans = authMode === 'plans'
   const isHelp = authMode === 'help'
   const isVerify = authMode === 'verify'
+  const isPasswordRecovery = authMode === 'forgot-password'
+  const [resetBusy, setResetBusy] = useState(false)
+  const [resetMessage, setResetMessage] = useState('')
+  async function submitPasswordReset() {
+    setResetBusy(true)
+    setResetMessage('')
+    try {
+      if (!requestPasswordReset) throw new Error('Password recovery is unavailable in this build. Update and reopen OverHead.')
+      await requestPasswordReset({ email: draftSession.email })
+      setResetMessage('If an account uses that email, Firebase will send a password reset link. Check your inbox and spam folder.')
+    } catch (error) {
+      setResetMessage(error?.message || 'The password reset email could not be requested. Check your connection and try again.')
+    } finally {
+      setResetBusy(false)
+    }
+  }
   function choosePlan(planId) {
     setActivePlan(planId)
     setAuthMode('create')
@@ -908,6 +925,15 @@ function LoginScreen({ draftSession, updateDraft, signIn, theme, setTheme, backe
             backendError={backendError}
             returnToSignIn={() => { setVerification({ email: '', code: '', delivery: null }); setAuthMode('team') }}
           />
+        ) : isPasswordRecovery ? (
+          <>
+            <h2>Reset your password</h2>
+            <p>Enter the email for your OverHead account. Firebase will send a secure reset link if an account matches.</p>
+            <FormField label="Email Address" value={draftSession.email} onChange={(value) => updateDraft('email', value)} placeholder="you@example.com" type="email" />
+            <button className="primary-action full" type="button" disabled={resetBusy} onClick={submitPasswordReset}>{resetBusy ? 'Sending…' : 'Send Password Reset Link'}</button>
+            {resetMessage && <p className={resetMessage.startsWith('If an account') ? 'form-hint' : 'form-error'} role="status">{resetMessage}</p>}
+            <button className="ghost-button full" type="button" onClick={() => { setResetMessage(''); setAuthMode('team') }}>Return to Sign In</button>
+          </>
         ) : isHelp ? (
           <PublicHelp />
         ) : (
@@ -945,6 +971,7 @@ function LoginScreen({ draftSession, updateDraft, signIn, theme, setTheme, backe
           I accept the Terms of Use and Privacy Notice for this shared workspace.
         </label>}
         <button className="primary-action full" type="button" onClick={signIn}>{isCreate ? 'Create Workspace' : isCustomerEnroll ? 'Create Customer Account' : isCustomer ? 'Open Customer Support' : 'Open Team Workspace'}</button>
+        {!isCreate && !isCustomerEnroll && <button className="ghost-button full" type="button" onClick={() => { updateDraft('desktopPassword', ''); setResetMessage(''); setAuthMode('forgot-password') }}>Forgot Password?</button>}
         {authMode === 'customer' && <button className="ghost-button full" type="button" onClick={() => setAuthMode('customer-enroll')}>Create customer account from invitation</button>}
         {isCustomerEnroll && <button className="ghost-button full" type="button" onClick={() => setAuthMode('customer')}>I already have a customer account</button>}
         {backendError && <p className="form-error" role="alert">{backendError}</p>}
@@ -1863,7 +1890,11 @@ function AccountsSection({ backendState, refreshBackend, setOperationNotice }) {
 
   async function decideApproval(approvalId, decision) {
     if (!window.overheadBackend?.decideApprovalRequest) return
-    await window.overheadBackend.decideApprovalRequest({ approvalId, decision, notes: `${decision} from account manager panel.` })
+    const notes = decision === 'Rejected'
+      ? window.prompt('Reason for rejection (required):')
+      : 'Approved by assigned manager.'
+    if (notes === null || (decision === 'Rejected' && !notes.trim())) return
+    await window.overheadBackend.decideApprovalRequest({ approvalId, decision, notes })
     setOperationNotice(`Approval ${decision.toLowerCase()}.`)
     await refreshBackend()
   }
@@ -2834,11 +2865,11 @@ function SettingsSection({ theme, setTheme, privacyMode, setPrivacyMode, session
   )
 }
 
-function FormField({ label, value, onChange, placeholder }) {
+function FormField({ label, value, onChange, placeholder, type = 'text' }) {
   return (
     <label>
       {label}
-      <input value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} />
+        <input type={type} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} />
     </label>
   )
 }
@@ -2922,14 +2953,6 @@ function formatToggleName(value) {
 
 function selectedPlanName(planId) {
   return planTiers.find((plan) => plan.id === planId)?.name || 'Silver'
-}
-
-function tierRank(tier = 'silver') {
-  return { silver: 1, gold: 2, black: 3 }[tier] || 1
-}
-
-function isPlanUnlocked(planId, activeTier = 'silver') {
-  return tierRank(activeTier) >= tierRank(planId)
 }
 
 export default App

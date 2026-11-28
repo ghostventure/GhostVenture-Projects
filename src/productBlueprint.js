@@ -32,6 +32,7 @@ import {
   Workflow,
 } from 'lucide-react'
 import { legalBoilerplates } from './boilerplates'
+import tierPolicy from '../functions/obs-tier-policy.json'
 
 export const marketableFeatures = [
   { label: 'Free Gold Trial', detail: 'One 30-day, no-card Gold-equivalent trial per workspace.' },
@@ -189,35 +190,17 @@ export const complianceBadges = [
   { label: 'Legal Review Ready', detail: 'Terms, privacy, support, and data responsibility drafts are included.' },
 ]
 
-export const planTiers = [
-  {
-    id: 'silver',
-    name: 'Silver',
-    level: 'Basic',
-    audience: 'Solo owner or lean front desk',
-    price: '$59/mo',
-    summary: 'Basic office control priced for one small shop that needs order without adding five subscriptions.',
-    features: ['1 owner profile', '250 customer records', 'Task queue', 'Basic backups', 'Support bundle'],
-  },
-  {
-    id: 'gold',
-    name: 'Gold',
-    level: 'Advanced',
-    audience: 'Busy local service office',
-    price: '$129/mo',
-    summary: 'Advanced workflow support for offices that would otherwise stack scheduling, CRM, and helpdesk tools.',
-    features: ['3 staff profiles', '1,500 customer records', 'Workflow automation', 'Legal center', 'Priority support'],
-  },
-  {
-    id: 'black',
-    name: 'Black',
-    level: 'Premium',
-    audience: 'High-touch business with sensitive records',
-    price: '$299/mo',
-    summary: 'Premium protection and recovery for sensitive records, higher-volume offices, and white-glove setup.',
-    features: ['10 staff profiles', '10,000 customer records', 'Encrypted local store', 'Audit ledger', 'Concierge setup'],
-  },
-]
+export const planTiers = Object.entries(tierPolicy.plans)
+  .filter(([id]) => id !== 'cylinder')
+  .map(([id, plan]) => ({ id, name: plan.name, level: plan.level, price: plan.price, summary: plan.summary, features: plan.includes }))
+
+const purchasableTierOrder = Object.keys(tierPolicy.plans).filter((id) => id !== 'cylinder')
+export function tierRank(tier = 'silver') {
+  return purchasableTierOrder.indexOf(tier) + 1 || 1
+}
+export function isPlanUnlocked(planId, activeTier = 'silver') {
+  return tierRank(activeTier) >= tierRank(planId)
+}
 
 export const signInWorkflow = [
   'Create owner profile',
