@@ -1054,7 +1054,15 @@ if (singleInstanceLock) app.whenReady().then(async () => {
     ipcMain.handle('square:list-connections', trustedHandler(() => backend.listSquareConnections()))
     ipcMain.handle('square:list-imports', trustedHandler(() => backend.listSquareImports()))
     ipcMain.handle('billing:create-embedded-checkout', trustedHandler((_event, payload) => backend.createEmbeddedCheckout(payload)))
-    ipcMain.handle('billing:open-module', trustedHandler(() => { createBillingWindow(); return { opened: true } }))
+    ipcMain.handle('billing:open-module', trustedHandler(() => {
+      const window = createBillingWindow()
+      const showSubscription = () => {
+        if (window && !window.isDestroyed()) window.webContents.send('billing:navigate', 'subscription')
+      }
+      if (window.webContents.isLoading()) window.webContents.once('did-finish-load', showSubscription)
+      else showSubscription()
+      return { opened: true }
+    }))
     ipcMain.on('billing:license-updated', (event) => {
       if (event.sender !== billingWindow?.webContents) return
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('license:updated')

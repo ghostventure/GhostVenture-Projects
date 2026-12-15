@@ -1,5 +1,12 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
+let pendingBillingNavigation = ''
+const billingNavigationListeners = new Set()
+ipcRenderer.on('billing:navigate', (_event, section) => {
+  pendingBillingNavigation = String(section || '')
+  for (const listener of billingNavigationListeners) listener(pendingBillingNavigation)
+})
+
 contextBridge.exposeInMainWorld('overheadDesktop', {
   deploymentMode: 'desktop',
   deploymentVariant: 'server',
@@ -39,4 +46,12 @@ contextBridge.exposeInMainWorld('overheadBackend', {
   createEmployeeLicense: (payload) => ipcRenderer.invoke('employee-licenses:create', payload),
   updateEmployeeLicense: (payload) => ipcRenderer.invoke('employee-licenses:update', payload),
   notifyLicenseUpdated: () => ipcRenderer.send('billing:license-updated'),
+  onBillingNavigate: (callback) => {
+    billingNavigationListeners.add(callback)
+    if (pendingBillingNavigation) {
+      callback(pendingBillingNavigation)
+      pendingBillingNavigation = ''
+    }
+    return () => billingNavigationListeners.delete(callback)
+  },
 })

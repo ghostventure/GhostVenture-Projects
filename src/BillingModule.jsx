@@ -40,6 +40,9 @@ export default function BillingModule({ backendState, draftSession, session, ref
   const [billingActivity, setBillingActivity] = useState([])
   const activeTier = backendState?.entitlements?.activeTier || 'silver'
   useEffect(() => setActivePlan(activeTier), [activeTier])
+  useEffect(() => window.overheadBackend?.onBillingNavigate?.((section) => {
+    if (['subscription', 'payments', 'licenses'].includes(section)) setModuleView(section)
+  }), [])
   const currentPlan = planTiers.find((plan) => plan.id === activeTier) || planTiers[0]
   const selectedPlan = planTiers.find((plan) => plan.id === activePlan) || planTiers[0]
   const allPlans = planTiers.map((plan) => ({ ...plan, unlocked: isUnlocked(plan.id, activeTier) }))
