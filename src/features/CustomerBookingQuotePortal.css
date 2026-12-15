@@ -1,0 +1,51 @@
+.customer-booking-portal { --cbp-ink: #172a30; --cbp-muted: #64767a; --cbp-line: #dce6e4; --cbp-green: #12685d; max-width: 1120px; margin: 0 auto; padding: clamp(16px, 4vw, 40px); color: var(--cbp-ink); }
+.cbp-hero { display: flex; align-items: end; justify-content: space-between; gap: 22px; margin: 0 0 24px; padding: clamp(22px, 4vw, 36px); border-radius: 20px; background: linear-gradient(125deg, #133f3c, #1c7264); color: white; }
+.cbp-eyebrow, .cbp-step { margin: 0 0 8px; color: #bce8d8; font-size: .72rem; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; }
+.cbp-hero h1 { margin: 0; font-size: clamp(1.55rem, 4vw, 2.45rem); letter-spacing: -.03em; }
+.cbp-hero p:last-child { max-width: 620px; margin: 9px 0 0; color: #e0f0ea; line-height: 1.55; }
+.cbp-account { display: flex; flex-direction: column; gap: 4px; flex: 0 0 auto; padding: 12px 15px; border: 1px solid #ffffff55; border-radius: 12px; background: #ffffff12; font-size: .76rem; }
+.cbp-account span { color: #c3e3da; }
+.cbp-account strong { overflow-wrap: anywhere; }
+.cbp-grid { display: grid; grid-template-columns: minmax(290px, .85fr) minmax(340px, 1.15fr); gap: 18px; align-items: start; }
+.cbp-panel { min-width: 0; padding: clamp(18px, 3vw, 26px); border: 1px solid var(--cbp-line); border-radius: 17px; background: white; box-shadow: 0 10px 30px #173e3510; }
+.cbp-panel-heading { display: flex; align-items: start; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+.cbp-step { color: var(--cbp-green); }
+.cbp-panel-heading h2 { margin: 0; font-size: 1.28rem; letter-spacing: -.02em; }
+.cbp-panel-heading p { margin: 7px 0 0; color: var(--cbp-muted); font-size: .86rem; line-height: 1.5; }
+.cbp-count { display: grid; flex: 0 0 auto; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: #e8f4f0; color: var(--cbp-green); font-size: .8rem; font-weight: 800; }
+.cbp-form { display: flex; flex-direction: column; gap: 14px; }
+.cbp-form label, .cbp-response-note { display: flex; flex-direction: column; gap: 6px; color: #344d50; font-size: .8rem; font-weight: 700; }
+.cbp-form input, .cbp-form select, .cbp-form textarea, .cbp-response-note textarea { box-sizing: border-box; width: 100%; border: 1px solid #cedbd8; border-radius: 9px; padding: 11px 12px; background: #fff; color: var(--cbp-ink); font: inherit; font-weight: 450; }
+.cbp-form textarea, .cbp-response-note textarea { resize: vertical; }
+.cbp-form input:focus, .cbp-form select:focus, .cbp-form textarea:focus, .cbp-response-note textarea:focus { outline: 3px solid #2c9d8455; border-color: var(--cbp-green); }
+.cbp-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cbp-primary, .cbp-secondary, .cbp-text-button { min-height: 40px; border-radius: 9px; padding: 9px 13px; font: inherit; font-size: .8rem; font-weight: 750; cursor: pointer; }
+.cbp-primary { border: 1px solid var(--cbp-green); background: var(--cbp-green); color: white; }
+.cbp-primary:hover:not(:disabled) { background: #0d5149; }
+.cbp-secondary { border: 1px solid #c8d8d4; background: #f8fbfa; color: #24514a; }
+.cbp-text-button { border: 1px solid transparent; background: transparent; color: #8c4444; }
+.cbp-primary:disabled, .cbp-secondary:disabled, .cbp-text-button:disabled { opacity: .55; cursor: wait; }
+.cbp-setup-hint { display: block; margin-top: 12px; color: #805b17; line-height: 1.45; }
+.cbp-quotes { display: flex; flex-direction: column; gap: 12px; }
+.cbp-quote { padding: 16px; border: 1px solid var(--cbp-line); border-radius: 13px; background: #fbfdfc; }
+.cbp-quote-top { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
+.cbp-quote-id { color: var(--cbp-muted); font-size: .7rem; }
+.cbp-quote h3 { margin: 4px 0 0; font-size: 1rem; }
+.cbp-quote-top > strong { color: var(--cbp-green); white-space: nowrap; font-size: 1.08rem; }
+.cbp-quote > p { color: #42575a; font-size: .84rem; line-height: 1.5; }
+.cbp-note { padding: 10px 12px; border-left: 3px solid #83b4a5; background: #f0f7f4; }
+.cbp-response-note { margin: 12px 0; }
+.cbp-quote-actions { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+.cbp-quote-actions .cbp-primary, .cbp-quote-actions .cbp-secondary, .cbp-quote-actions .cbp-text-button { min-height: 36px; }
+.cbp-empty { display: flex; align-items: center; flex-direction: column; gap: 7px; padding: 34px 16px; color: var(--cbp-muted); text-align: center; }
+.cbp-empty strong { color: var(--cbp-ink); }
+.cbp-empty span:last-child { max-width: 330px; font-size: .83rem; line-height: 1.5; }
+.cbp-empty-icon { display: grid; place-items: center; width: 38px; height: 38px; margin-bottom: 4px; border-radius: 50%; background: #e8f4f0; color: var(--cbp-green); font-weight: 800; }
+.cbp-footer { display: flex; flex-direction: column; gap: 5px; margin-top: 18px; padding: 14px 16px; border: 1px solid #d9e8e4; border-radius: 12px; background: #f5faf8; color: #53686a; font-size: .78rem; line-height: 1.5; }
+.cbp-footer strong { color: var(--cbp-ink); }
+.cbp-alert { margin: 0 0 16px; padding: 12px 14px; border-radius: 10px; font-size: .85rem; line-height: 1.45; }
+.cbp-alert.error { border: 1px solid #e7baba; background: #fff4f4; color: #893737; }
+.cbp-alert.success { border: 1px solid #b8dfd0; background: #effaf5; color: #155b45; }
+@media (max-width: 790px) { .cbp-hero { align-items: start; flex-direction: column; } .cbp-account { max-width: 100%; } .cbp-grid { grid-template-columns: 1fr; } }
+@media (max-width: 480px) { .customer-booking-portal { padding: 12px; } .cbp-form-row { grid-template-columns: 1fr; } .cbp-quote-actions { align-items: stretch; flex-direction: column; } .cbp-quote-actions button { width: 100%; } }
+@media (prefers-reduced-motion: reduce) { .customer-booking-portal *, .customer-booking-portal *::before, .customer-booking-portal *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }

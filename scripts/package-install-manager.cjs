@@ -11,9 +11,8 @@ if (Boolean(expectedSigner) !== Boolean(certificate)) throw new Error('Configure
 const signedBuild = Boolean(expectedSigner && certificate)
 if (!signedBuild) console.warn('Building a local unsigned manager. GitHub SHA-512 checks remain enabled; do not present this package as a publisher-signed release.')
 
-const stage = path.join(root, 'build', 'install-manager-stage')
-const output = path.join(root, 'release', 'install-manager')
-fs.rmSync(stage, { recursive: true, force: true })
+const stage = path.join(root, 'build', `install-manager-stage-${pkg.version}-${process.pid}`)
+const output = path.join(root, 'release', 'install-manager', pkg.version)
 fs.mkdirSync(stage, { recursive: true })
 for (const file of ['main.cjs', 'preload.cjs', 'index.html', 'manager.css', 'manager.js', 'compatibility.cjs', 'signer-policy.json']) {
   fs.copyFileSync(path.join(root, 'installation-manager', file), path.join(stage, file))
@@ -56,7 +55,7 @@ const config = {
   },
 }
 fs.mkdirSync(output, { recursive: true })
-const configPath = path.join(root, 'build', 'install-manager-builder.json')
+const configPath = path.join(root, 'build', `install-manager-builder-${pkg.version}-${process.pid}.json`)
 fs.writeFileSync(configPath, JSON.stringify(config, null, 2))
 let result
 try {
@@ -67,12 +66,13 @@ try {
   })
 } finally {
   fs.rmSync(configPath, { force: true })
+  fs.rmSync(stage, { recursive: true, force: true })
 }
 if (result.error) throw result.error
 if (result.status !== 0) process.exit(result.status || 1)
 const managerArtifact = path.join(output, `OverHead-Install-Manager-${pkg.version}-win-x64.exe`)
 if (!fs.existsSync(managerArtifact)) throw new Error(`The expected manager artifact was not created: ${managerArtifact}`)
-const companionDirectory = path.join(root, 'build', 'install-manager-companion')
+const companionDirectory = path.join(root, 'build', `install-manager-companion-${pkg.version}`)
 fs.mkdirSync(companionDirectory, { recursive: true })
 fs.copyFileSync(managerArtifact, path.join(companionDirectory, 'OverHead Install Manager.exe'))
 fs.writeFileSync(path.join(companionDirectory, 'publisher-policy.json'), JSON.stringify({ expectedSigner, allowUnsigned: !signedBuild }, null, 2))

@@ -17,8 +17,8 @@ from reportlab.platypus.tableofcontents import TableOfContents
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "output" / "pdf"
 SCREENSHOTS = ROOT / "website-next" / "public" / "user-guide" / "images"
-TODAY = "November 1, 2026"
-VERSION = "0.3.27"
+TODAY = "December 15, 2026"
+VERSION = "0.3.30"
 NAVY = colors.HexColor("#152B3D")
 COPPER = colors.HexColor("#A95335")
 PALE = colors.HexColor("#F1F5F7")
@@ -42,7 +42,7 @@ class GuideDoc(BaseDocTemplate):
                          rightMargin=0.68 * inch, topMargin=0.72 * inch,
                          bottomMargin=0.68 * inch, title=title,
                          author="OverHead Product Documentation",
-                         subject=f"OverHead {short_title} user guide, release {VERSION}")
+                         subject=f"OverHead {short_title} user guide, guide revision {VERSION}")
         frame = Frame(self.leftMargin, self.bottomMargin, self.width, self.height,
                       leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0,
                       id="main")
@@ -62,7 +62,7 @@ class GuideDoc(BaseDocTemplate):
         canvas.drawString(doc.leftMargin, h - 0.36 * inch, self.short_title.upper())
         canvas.setFont("Helvetica", 8)
         canvas.setFillColor(MUTED)
-        canvas.drawRightString(w - doc.rightMargin, h - 0.36 * inch, f"Release {VERSION}  |  {TODAY}")
+        canvas.drawRightString(w - doc.rightMargin, h - 0.36 * inch, f"Guide revision {VERSION}  |  {TODAY}")
         canvas.line(doc.leftMargin, 0.47 * inch, w - doc.rightMargin, 0.47 * inch)
         canvas.setFont("Helvetica", 8)
         canvas.setFillColor(MUTED)
@@ -200,7 +200,7 @@ DESKTOP_SECTIONS = [
         "title": "4. Navigate and use the dashboard",
         "parts": [
             ("p", "Use the left navigation to open a workspace. Scroll the main area to reach controls below the first screen. The top search, command palette, action inbox, setup checklist, privacy toggle, lock control, and update control provide common shortcuts."),
-            ("steps", ["Start on Team Dashboard and review Current work.", "Use Open, Queued, Blocked, Complete, or All to filter work; clear the search if expected records are missing.", "Add one specific next action as a note or reminder. Mark a task Done only after completing the real-world work.", "Use Customize dashboard or the Workspace directory to hide, reorder, or group navigation items. These preferences are local display settings; hiding a section does not change permissions."]),
+            ("steps", ["Start on Team Dashboard and review Current work.", "Use Open, Queued, Blocked, Complete, or All to filter work; clear the search if expected records are missing.", "Add one specific next action as a note or reminder. Mark a task Done only after completing the real-world work.", "Use Customize dashboard for dashboard panels. Use Customize navigation in the sidebar for workspace labels and Alt+Shift shortcuts; group headings collapse sections. The sidebar is the only workspace navigation list. These preferences do not change permissions."]),
             ("callout", ("Status is a record", "A Completed quote, invoice, task, or appointment status records what was entered in OverHead. It does not prove that an email was delivered, a customer accepted an offer, or a payment was processed.", "amber")),
             ("image", ("dashboard.jpg", "Example: dashboard and current-work overview.")),
         ],
@@ -365,7 +365,7 @@ def make_story(title: str, subtitle: str, short_title: str, sections, images):
               paragraph(title, styles["cover_title"]),
               paragraph(subtitle, styles["cover_subtitle"]),
               Spacer(1, 0.2*inch),
-              paragraph(f"Release {VERSION}  |  Updated {TODAY}", styles["cover_meta"]),
+              paragraph(f"Guide revision {VERSION}  |  Updated {TODAY}", styles["cover_meta"]),
               paragraph("Practical instructions for setup, daily work, data handling, updates, and recovery.", styles["cover_note"]),
               Spacer(1, 1.1*inch),
               callout("Read this first", "Product behavior and available controls vary by edition, Windows compatibility, account role, plan, and connected services. This guide explains current product workflows; it is not legal, accounting, or security advice.", 6.33*inch, "blue", styles),

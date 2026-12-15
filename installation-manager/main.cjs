@@ -53,6 +53,7 @@ const PRODUCT_TARGETS = {
 }
 const FIRST_INSTALL_NOTICE_UPDATED_AT = '2026-11-01'
 const FIRST_INSTALL_NOTICE_REVISION = 'overhead-first-install-legal-notice-2026-11-01-v4'
+const BILLING_MODULE_MIN_VERSION = '0.3.30'
 const POLICY = require('./signer-policy.json')
 const RELEASE_FEED_CACHE_MS = 30000
 const MAX_DIAGNOSTIC_LOG_BYTES = 256 * 1024
@@ -890,7 +891,7 @@ async function snapshot() {
         version: '',
         installAllowed: false,
       })),
-      installed: false, version: '', installLocation: '', managerSignature: 'Not checked', managerSigner: '',
+      installed: false, version: '', installLocation: '', billingModuleSupported: false, managerSignature: 'Not checked', managerSigner: '',
       expectedSignerConfigured: Boolean(expectedSigner()), managerTrusted: false, managerTrustMode: 'unconfigured',
       dataRoot: configuredDataRoot(targetId), customDataRoot: target.supportsCustomDataRoot && Boolean(readManagerConfig()[target.configDataKey]), supportsCustomDataRoot: target.supportsCustomDataRoot, autoCheck: true,
       launchAtLogin: false, appRunning: false,
@@ -920,6 +921,7 @@ async function snapshot() {
       return { id: productId, productName: productTarget.productName, installed: Boolean(productInstall.installLocation), version: installedAppVersion(productInstall, productId), installAllowed: productSelection.installAllowed }
     }),
     installed: Boolean(installed.installLocation), version: appVersion, installLocation: installed.installLocation || '',
+    billingModuleSupported: targetId === 'desktop' && Boolean(appVersion) && compareVersions(appVersion, BILLING_MODULE_MIN_VERSION) >= 0,
     managerSignature: manager.status, managerSigner: manager.subject || '', expectedSignerConfigured: Boolean(expectedSigner()),
     managerTrusted: managerTrust.trusted,
     managerTrustMode: managerTrust.mode,
@@ -933,6 +935,28 @@ async function snapshot() {
     launchedForUpdate: process.argv.includes('--install-update'),
     backupRoot: target.backupRoot,
   }
+}
+
+async function launchBillingModule() {
+  const target = getProductTarget('desktop')
+  const installed = findInstalledApp(target.id)
+  if (!installed.installLocation) throw new Error('Install OverHead Desktop before opening its Billing module.')
+  const version = installedAppVersion(installed, target.id) || String(installed.version || '')
+  if (!version || compareVersions(version, BILLING_MODULE_MIN_VERSION) < 0) throw new Error(`Update OverHead Desktop to ${BILLING_MODULE_MIN_VERSION} or newer before opening Billing.`)
+  const installRoot = path.resolve(installed.installLocation)
+  const executable = path.resolve(installRoot, target.executableName)
+  if (path.dirname(executable).toLowerCase() !== installRoot.toLowerCase()) throw new Error('The installed OverHead executable is outside its registered install folder.')
+  let details
+  try { details = fs.lstatSync(executable) } catch { throw new Error('The OverHead Desktop executable could not be found. Refresh the Manager status and try again.') }
+  if (!details.isFile() || details.isSymbolicLink()) throw new Error('The registered OverHead executable is not a regular file.')
+  return new Promise((resolve, reject) => {
+    const child = spawn(executable, ['--billing'], { detached: true, stdio: 'ignore', windowsHide: true })
+    child.once('spawn', () => {
+      child.unref()
+      resolve({ launched: true })
+    })
+    child.once('error', reject)
+  })
 }
 
 function listBackups() {
@@ -1156,6 +1180,7 @@ bind('manager:close', () => app.quit())
 bind('manager:record-first-install-consent', recordFirstInstallConsent)
 bind('manager:open-legal-center', () => shell.openExternal('https://overhead-office.web.app/legal/'))
 bind('manager:check-latest', checkLatest)
+bind('manager:launch-billing', launchBillingModule)
 bind('manager:install', () => installLatest())
 bind('manager:uninstall', uninstallApp)
 bind('manager:set-auto-check', setAutoCheck)

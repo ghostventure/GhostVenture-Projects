@@ -11,6 +11,8 @@ const { nextUpdateCheck } = require('./update-schedule.cjs')
 const { GITHUB_RELEASES_API_URL, latestCompatibleRelease, releaseFeedUrl, releaseVersion, classifyReleaseUpdate, releaseInstaller } = require('./github-release.cjs')
 
 let mainWindow = null
+let billingWindow = null
+let openBillingOnReady = false
 let lockTimer = null
 let backendInitError = ''
 let tray = null
@@ -249,9 +251,21 @@ function integrityReport() {
 function isTrustedSender(event) {
   try {
     const frame = event.senderFrame
-    return event.sender === mainWindow?.webContents
-      && frame?.parent === null
-      && frame.url === APP_ENTRY_URL
+    if (frame?.parent !== null) return false
+    const senderUrl = new URL(frame.url)
+    const expectedUrl = new URL(APP_ENTRY_URL)
+    const isAppDocument = senderUrl.protocol === 'file:'
+      && senderUrl.host === expectedUrl.host
+      && senderUrl.pathname.toLowerCase() === expectedUrl.pathname.toLowerCase()
+      && !senderUrl.hash
+    const mainWindowSender = event.sender === mainWindow?.webContents && isAppDocument && !senderUrl.search
+    const query = [...senderUrl.searchParams.entries()]
+    const billingWindowSender = event.sender === billingWindow?.webContents
+      && isAppDocument
+      && query.length === 1
+      && query[0][0] === 'module'
+      && query[0][1] === 'billing'
+    return mainWindowSender || billingWindowSender
   } catch {
     return false
   }
@@ -289,7 +303,62 @@ function openAllowedExternal(url) {
   }
 }
 
-function createWindow() {
+function createBillingWindow() {
+  if (DEPLOYMENT_MODE !== 'desktop') throw new Error('OverHead Billing is available in the standard OverHead Desktop app.')
+  if (billingWindow && !billingWindow.isDestroyed()) {
+    if (billingWindow.isMinimized()) billingWindow.restore()
+    billingWindow.show()
+    billingWindow.focus()
+    return billingWindow
+  }
+
+  if (!fs.existsSync(APP_ENTRY_PATH)) throw new Error('OverHead Billing files are missing. Rebuild or reinstall OverHead and try again.')
+  billingWindow = new BrowserWindow({
+    width: 1180,
+    height: 880,
+    minWidth: 720,
+    minHeight: 680,
+    title: 'OverHead Billing',
+    icon: iconPath,
+    backgroundColor: '#edf1f4',
+    autoHideMenuBar: true,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      preload: path.join(__dirname, 'billing-preload.cjs'),
+      additionalArguments: [`--overhead-deployment=${DEPLOYMENT_MODE}`, `--overhead-variant=${DEPLOYMENT_VARIANT}`],
+    },
+  })
+  try { billingWindow.setContentProtection(true) } catch (error) { log.warn('OverHead Billing could not enable window content protection', error) }
+  billingWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (openAllowedExternal(url)) shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  billingWindow.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
+  billingWindow.webContents.on('will-attach-webview', (event) => event.preventDefault())
+  billingWindow.webContents.on('will-navigate', (event, url) => {
+    const expectedBillingUrl = `${APP_ENTRY_URL}?module=billing`
+    if (url === expectedBillingUrl) return
+    event.preventDefault()
+    if (openAllowedExternal(url)) shell.openExternal(url)
+  })
+  billingWindow.on('closed', () => {
+    billingWindow = null
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+      mainWindow.show()
+      mainWindow.focus()
+    }
+  })
+  billingWindow.loadFile(APP_ENTRY_PATH, { query: { module: 'billing' } }).catch((error) => {
+    log.error('OverHead Billing could not start', error)
+    if (billingWindow && !billingWindow.isDestroyed()) billingWindow.close()
+  })
+  return billingWindow
+}
+
+function createWindow({ initiallyHidden = false } = {}) {
   if (focusMainWindow()) return
   mainWindow = new BrowserWindow({
     width: 1320,
@@ -299,6 +368,7 @@ function createWindow() {
       title: RELEASE_TARGET === 'cylinder-client' ? 'OverHead Cylinder Client' : DEPLOYMENT_MODE === 'cylinder' ? 'OverHead Cylinder' : 'OverHead',
     icon: iconPath,
     backgroundColor: '#edf1f4',
+    show: !initiallyHidden,
     autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true,
@@ -471,7 +541,7 @@ function getInstallManagerPath() {
   const managerName = 'OverHead Install Manager.exe'
   const embeddedRoot = app.isPackaged
     ? path.join(process.resourcesPath, 'install-manager')
-    : path.join(__dirname, 'build', 'install-manager-companion')
+    : path.join(__dirname, 'build', `install-manager-companion-${app.getVersion()}`)
   const embeddedPath = path.join(embeddedRoot, managerName)
   const policyPath = path.join(embeddedRoot, 'publisher-policy.json')
   if (!fs.existsSync(embeddedPath) || !fs.existsSync(policyPath)) return ''
@@ -832,7 +902,12 @@ if (!singleInstanceLock) {
 }
 
 if (singleInstanceLock) {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, commandLine) => {
+    if (commandLine.includes('--billing')) {
+      if (appReady) createBillingWindow()
+      else openBillingOnReady = true
+      return
+    }
     if (!focusMainWindow()) log.info(`OverHead second launch received before startup completed (ready: ${appReady}).`)
   })
 }
@@ -979,6 +1054,7 @@ if (singleInstanceLock) app.whenReady().then(async () => {
     ipcMain.handle('square:list-connections', trustedHandler(() => backend.listSquareConnections()))
     ipcMain.handle('square:list-imports', trustedHandler(() => backend.listSquareImports()))
     ipcMain.handle('billing:create-embedded-checkout', trustedHandler((_event, payload) => backend.createEmbeddedCheckout(payload)))
+    ipcMain.handle('billing:open-module', trustedHandler(() => { createBillingWindow(); return { opened: true } }))
     ipcMain.handle('billing:start-free-gold-trial', trustedHandler(() => backend.startFreeGoldTrial()))
     ipcMain.handle('billing:cancel-with-unused-time-refund', trustedHandler(() => backend.cancelSubscriptionWithUnusedTimeRefund()))
     ipcMain.handle('billing:get-entitlements', trustedHandler(() => backend.getRemoteEntitlements()))
@@ -1029,7 +1105,8 @@ if (singleInstanceLock) app.whenReady().then(async () => {
     ipcMain.handle('updater:set-auto-check', trustedHandler((_event, payload) => setAutoCheck(payload)))
     ipcMain.handle('updater:install', trustedHandler(() => installDownloadedUpdate()))
     ipcMain.handle('app:power-cycle', trustedHandler(() => powerCycle()))
-    createWindow()
+    const launchBillingDirectly = process.argv.includes('--billing')
+    createWindow({ initiallyHidden: launchBillingDirectly })
     createTray()
     if (checkUpdatesAfterWindowLoads && mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.once('did-finish-load', () => {
@@ -1044,6 +1121,12 @@ if (singleInstanceLock) app.whenReady().then(async () => {
       if (updatePreferences.autoCheck && Date.now() >= nextUpdateCheck(updatePreferences.lastAttemptAt)) checkForUpdatesBeforeLaunch()
     }, AUTO_UPDATE_CHECK_INTERVAL_MS)
     appReady = true
+    if (openBillingOnReady || launchBillingDirectly) {
+      try { createBillingWindow() } catch (error) {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.show()
+        throw error
+      }
+    }
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })

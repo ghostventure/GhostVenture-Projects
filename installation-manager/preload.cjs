@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('installManager', {
   recordFirstInstallConsent: (payload) => ipcRenderer.invoke('manager:record-first-install-consent', payload),
   openLegalCenter: () => ipcRenderer.invoke('manager:open-legal-center'),
   checkLatest: () => ipcRenderer.invoke('manager:check-latest'),
+  launchBilling: () => ipcRenderer.invoke('manager:launch-billing'),
   install: () => ipcRenderer.invoke('manager:install'),
   uninstall: (payload) => ipcRenderer.invoke('manager:uninstall', payload),
   setAutoCheck: (enabled) => ipcRenderer.invoke('manager:set-auto-check', enabled),

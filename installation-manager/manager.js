@@ -105,6 +105,8 @@ function refreshActionStates() {
   const snapshot = state.snapshot
   const trusted = Boolean(snapshot?.managerTrusted)
   byId('install-release').disabled = state.busy || !trusted || !snapshot?.compatibility?.supported || !snapshot?.supportedWindows?.supported || !state.release?.canInstall
+  byId('billing-launch-card').classList.toggle('hidden', snapshot?.productId !== 'desktop')
+  byId('launch-billing').disabled = state.busy || snapshot?.productId !== 'desktop' || !snapshot?.installed || !snapshot?.billingModuleSupported || !snapshot?.installLocation
   byId('uninstall').disabled = state.busy || !trusted || !snapshot?.installed
   byId('check-release').disabled = state.busy || !trusted || !snapshot?.compatibility?.supported
   byId('check-release').textContent = state.releaseCheckFailed ? 'Retry GitHub check' : 'Check GitHub release'
@@ -392,6 +394,18 @@ byId('product-select').addEventListener('change', async (event) => {
   await refreshSnapshot()
 })
 byId('check-release').addEventListener('click', checkRelease)
+byId('launch-billing').addEventListener('click', async () => {
+  setBusy(true)
+  try {
+    await window.installManager.launchBilling()
+    toast('OverHead Billing is opening.')
+  } catch (error) {
+    toast(error.message || String(error), true)
+  } finally {
+    setBusy(false)
+    await refreshSnapshot()
+  }
+})
 byId('remove-data').addEventListener('change', refreshActionStates)
 byId('remove-confirm').addEventListener('input', refreshActionStates)
 byId('restore-confirm').addEventListener('input', refreshActionStates)
