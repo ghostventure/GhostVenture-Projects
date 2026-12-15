@@ -37,7 +37,7 @@ import {
 } from 'lucide-react'
 import { workflowBoilerplates } from './boilerplates'
 import { customerDatabaseSchema } from './customerDatabase'
-import { complianceBadges, legalDocuments, marketableFeatures, planTiers, supportChannels } from './productBlueprint'
+import { complianceBadges, legalDocuments, marketableFeatures, supportChannels } from './productBlueprint'
 import { themes } from './themes'
 const EMPTY_RECORDS = Object.freeze([])
 const GrowthWorkspace = lazy(() => import('./features/GrowthWorkspace'))
@@ -69,7 +69,7 @@ const UXPreferencesPanel = lazy(() => import('./features/UXBatchC.jsx').then((mo
 const UserExperienceSuite = lazy(() => import('./features/UserExperienceSuite.jsx'))
 const WorkPlanner = lazy(() => import('./features/WorkPlanner.jsx'))
 const OperationsQualityPanel = lazy(() => import('./features/OperationsQualityPanel.jsx'))
-import BillingModule from './BillingModule.jsx'
+import BillingModule, { PublicPlanSelector, selectedPlanName } from './BillingModule.jsx'
 import './App.css'
 
 const navSections = [
@@ -1118,7 +1118,7 @@ function LoginScreen({ draftSession, updateDraft, signIn, theme, setTheme, backe
           <button className={isHelp ? 'active' : ''} type="button" onClick={() => setAuthMode('help')}>Help</button>
         </div>
         {isPlans ? (
-          cylinderMode ? <CylinderPlanPanel /> : <PublicPlans activePlan={activePlan} choosePlan={choosePlan} />
+          cylinderMode ? <CylinderPlanPanel /> : <PublicPlanSelector activePlan={activePlan} choosePlan={choosePlan} />
         ) : isVerify ? (
           <VerificationPanel
             verification={verification}
@@ -1217,25 +1217,6 @@ function CustomerSupportPortal({ session, lockSession }) {
     try { await window.overheadBackend.createSupportTicket({ subject, details, priority: 'Normal' }); setSubject(''); setDetails(''); setNotice('Your request was sent to the OverHead Team.') } catch (error) { setNotice(userFacingError(error, 'Your request could not be sent.')) }
   }
   return <main className="login-screen"><section className="login-brand-panel"><div className="brand lockup"><div className="brand-mark">OH</div><div><strong>OverHead Customer Support</strong><span>Separate customer access</span></div></div><h1>Get help without entering the internal workspace.</h1><p>Your customer page is kept separate from staff records, billing controls, and office tools.</p></section><section className="login-card"><h2>Customer support</h2><p>Welcome, {session.ownerName || session.email}. Tell the OverHead Team what you need help with. Do not include passwords, card numbers, recovery codes, or tax identifiers.</p><FormField label="Subject" value={subject} onChange={setSubject} placeholder="What do you need help with?" /><FormField label="Details" value={details} onChange={setDetails} placeholder="Short description of the issue" /><button className="primary-action full" type="button" onClick={sendRequest}>Send Support Request</button><button className="ghost-button" type="button" onClick={lockSession}>Sign Out</button>{notice && <p className="form-error">{notice}</p>}</section></main>
-}
-
-function PublicPlans({ activePlan, choosePlan }) {
-  return (
-    <>
-      <h2>Choose the desk size</h2>
-      <p>Selecting a tier starts registration. Workspace data stays locked until an account signs in.</p>
-      <div className="public-plan-stack">
-        {planTiers.map((plan) => (
-          <button className={activePlan === plan.id ? 'public-plan active' : 'public-plan'} type="button" key={plan.id} onClick={() => choosePlan(plan.id)}>
-            <strong>{plan.name}</strong>
-            <span>{plan.level} - {plan.price}</span>
-            <p>{plan.summary}</p>
-            <small>{plan.features.slice(0, 4).join(' / ')}</small>
-          </button>
-        ))}
-      </div>
-    </>
-  )
 }
 
 function PublicHelp() {
@@ -3700,18 +3681,6 @@ function formatToggleName(value) {
   return value
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/^./, (letter) => letter.toUpperCase())
-}
-
-function selectedPlanName(planId) {
-  return planTiers.find((plan) => plan.id === planId)?.name || 'Silver'
-}
-
-function tierRank(tier = 'silver') {
-  return { silver: 1, gold: 2, black: 3 }[tier] || 1
-}
-
-function isPlanUnlocked(planId, activeTier = 'silver') {
-  return tierRank(activeTier) >= tierRank(planId)
 }
 
 export default App
