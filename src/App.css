@@ -1449,7 +1449,7 @@ select:focus {
 }
 
 .module-tabs {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .module-tab {
@@ -2336,7 +2336,7 @@ textarea:focus-visible,
 .login-card { align-content: start; }
 .login-tabs {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   width: 100%;
   justify-self: stretch;
   gap: 4px;
@@ -2497,5 +2497,5 @@ textarea:focus-visible,
   .login-screen { gap: 10px; padding: 12px; }
   .login-brand-panel { gap: 16px; padding: 20px; }
   .login-brand-panel h1 { font-size: clamp(31px, 9vw, 40px); }
-  .login-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .login-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

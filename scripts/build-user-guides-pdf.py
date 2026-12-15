@@ -232,12 +232,12 @@ DESKTOP_SECTIONS = [
         ],
     },
     {
-        "title": "8. Accounts, roles, plans, and integrations",
+        "title": "8. Accounts, roles, licenses, and integrations",
         "parts": [
-            ("p", "An account's sign-in identity, application role, plan entitlement, and local data are related but separate. Ask the workspace owner to review the correct account and access when a section is locked."),
+            ("p", "An account's sign-in identity, application role, issued license, and local data are related but separate. OverHead reads the workspace license and applies its access limits. Ask the workspace owner to review the account and issued license when a section is locked."),
             ("table", [["Role", "Typical access"], ["Owner", "Workspace-wide administration and approvals."], ["Front Desk", "Customer follow-up and office operations as permitted by the workspace."], ["Bookkeeper", "Finance, invoices, expenses, and reporting as permitted."], ["Support", "Support workflows and assigned access; not automatic owner authority."]], [1.3*inch, 5.03*inch]),
             ("p", "Microsoft 365 and Square connectors require external account setup and the permissions displayed by the provider. Use the minimum permissions needed. Never place provider secrets, passwords, or payment credentials into notes or customer records. Some integration screens only import or export files and do not imply live synchronization."),
-            ("p", "Desktop trial and Cylinder evaluation rules differ. Review Plans and Licenses for the entitlement assigned to this workspace. A trial screen is not evidence that a paid plan is active, and a saved test reference does not authorize a charge."),
+            ("p", "Desktop trial and Cylinder evaluation rules differ. Check License status in OverHead and choose Refresh license status if an update is missing. An owner can open the separate Billing module to manage plan tiers and issued licenses. Billing updates notify an open OverHead workspace; it also checks the local license once a minute. A trial screen is not evidence that a paid plan is active, and a saved test reference does not authorize a charge."),
         ],
     },
     {

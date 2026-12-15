@@ -69,7 +69,7 @@ const UXPreferencesPanel = lazy(() => import('./features/UXBatchC.jsx').then((mo
 const UserExperienceSuite = lazy(() => import('./features/UserExperienceSuite.jsx'))
 const WorkPlanner = lazy(() => import('./features/WorkPlanner.jsx'))
 const OperationsQualityPanel = lazy(() => import('./features/OperationsQualityPanel.jsx'))
-import BillingModule, { PublicPlanSelector, selectedPlanName } from './BillingModule.jsx'
+import BillingModule from './BillingModule.jsx'
 import './App.css'
 
 const navSections = [
@@ -104,9 +104,7 @@ const navSections = [
   { id: 'tools', label: 'Tools', detail: 'PDFs, exports, utilities', icon: BriefcaseBusiness },
   { id: 'accounts', label: 'Accounts', detail: 'Users, roles, manager profiles', icon: UserRoundCog },
   { id: 'cylinder-admin', label: 'Cylinder Management', detail: 'Ranks, departments, devices and policies', icon: Server },
-  { id: 'licenses', label: 'Licenses', detail: 'User subscriptions and OverHead team access', icon: BadgeCheck },
-  { id: 'plans', label: 'Plans', detail: 'Price, billing, access', icon: BadgeCheck },
-  { id: 'payments', label: 'Payments', detail: 'Stripe verify, import data', icon: ReceiptText },
+  { id: 'licenses', label: 'License status', detail: 'Workspace access and license state', icon: BadgeCheck },
   { id: 'square', label: 'Square', detail: 'Browser verify, import data', icon: PanelTopOpen },
   { id: 'security', label: 'Security', detail: 'Recovery, privacy, compliance', icon: ShieldCheck },
   { id: 'settings', label: 'Settings', detail: 'Themes, toggles, backup', icon: Settings2 },
@@ -194,7 +192,6 @@ function App() {
   const [backendState, setBackendState] = useState(emptyBackendState)
   const [backendError, setBackendError] = useState('')
   const [operationNotice, setOperationNotice] = useState('')
-  const [activePlan, setActivePlan] = useState('gold')
   const [commandOpen, setCommandOpen] = useState(false)
   const [opsDrawerOpen, setOpsDrawerOpen] = useState(false)
   const [launching, setLaunching] = useState(true)
@@ -223,7 +220,7 @@ function App() {
       growth: 'Customers & Sales', 'sales-growth': 'Customers & Sales', 'customer-journey': 'Customers & Sales', 'customer-management': 'Customers & Sales', customers: 'Customers & Sales', finance: 'Customers & Sales',
       'work-planner': 'Operations', scheduling: 'Operations', 'field-operations': 'Operations', 'field-companion': 'Operations', 'field-assist': 'Operations', inventory: 'Operations', 'time-approvals': 'Operations', documents: 'Operations', work: 'Operations', tools: 'Operations',
       collaboration: 'Team & Automation', people: 'Team & Automation', 'rule-center': 'Team & Automation', automations: 'Team & Automation', integrations: 'Team & Automation', search: 'Team & Automation',
-      accounts: 'Administration', 'cylinder-admin': 'Administration', licenses: 'Administration', plans: 'Administration', payments: 'Administration', square: 'Administration', security: 'Administration', 'admin-security': 'Administration', evidence: 'Administration', imports: 'Administration', support: 'Administration', settings: 'Administration',
+      accounts: 'Administration', 'cylinder-admin': 'Administration', licenses: 'Administration', square: 'Administration', security: 'Administration', 'admin-security': 'Administration', evidence: 'Administration', imports: 'Administration', support: 'Administration', settings: 'Administration',
     }
     navSections.filter((section) => teamSections.includes(section.id)).forEach((section) => groups[categoryById[section.id] || 'Operations'].push(section))
     return Object.entries(groups).filter(([, items]) => items.length)
@@ -405,10 +402,32 @@ function App() {
     }
   }
 
+  const refreshLicenseState = useCallback(async () => {
+    if (!session.signedIn || billingWindowMode || !window.overheadBackend?.getEntitlements || !window.overheadBackend?.listLicenses) return false
+    try {
+      const [entitlements, licenses] = await Promise.all([
+        window.overheadBackend.getEntitlements(),
+        window.overheadBackend.listLicenses(),
+      ])
+      setBackendState((current) => ({ ...current, entitlements, licenses }))
+      return true
+    } catch { return false /* Keep the last known license state if a refresh is temporarily unavailable. */ }
+  }, [session.signedIn, billingWindowMode])
+
+  useEffect(() => {
+    if (!session.signedIn || billingWindowMode) return undefined
+    const unsubscribe = window.overheadBackend?.onLicenseUpdated?.(refreshLicenseState)
+    const timer = window.setInterval(refreshLicenseState, 60_000)
+    return () => {
+      unsubscribe?.()
+      window.clearInterval(timer)
+    }
+  }, [session.signedIn, billingWindowMode, refreshLicenseState])
+
   async function signIn() {
     try {
       const accessLane = authMode === 'customer' || authMode === 'customer-enroll' ? 'customer' : authMode === 'team' ? 'team' : ''
-      const authPayload = { ...draftSession, selectedTier: activePlan, accessLane }
+      const authPayload = { ...draftSession, accessLane }
       const authenticated = window.overheadBackend?.signIn
         ? authMode === 'create'
           ? await window.overheadBackend.register(authPayload)
@@ -530,8 +549,6 @@ function App() {
         backendError={backendError}
         authMode={authMode}
         setAuthMode={setAuthMode}
-        activePlan={activePlan}
-        setActivePlan={setActivePlan}
         verification={verification}
         setVerification={setVerification}
         verifyEmail={verifyEmail}
@@ -543,7 +560,7 @@ function App() {
 
   if (billingWindowMode) {
     if (session.role !== 'Owner') return <main className="oh-billing-window"><section className="oh-billing-access-message"><h1>Owner access required</h1><p>OverHead Billing is available to the workspace owner. Sign out and use the owner account to continue.</p></section></main>
-    return <main className="oh-billing-window"><BillingModule backendState={backendState} activePlan={activePlan} setActivePlan={setActivePlan} draftSession={draftSession} refreshBackend={refreshBackend} setOperationNotice={setOperationNotice} /></main>
+    return <main className="oh-billing-window"><BillingModule backendState={backendState} draftSession={draftSession} session={session} refreshBackend={refreshBackend} setOperationNotice={setOperationNotice} /></main>
   }
 
   return (
@@ -743,31 +760,9 @@ function App() {
             {activeSection === 'cylinder-admin' && cylinderMode && (
               <CylinderManagementSection session={session} setOperationNotice={setOperationNotice} />
             )}
-            {activeSection === 'licenses' && (
-              <LicensesSection
-                backendState={backendState}
-                refreshBackend={refreshBackend}
-                setOperationNotice={setOperationNotice}
-              />
-            )}
-            {activeSection === 'plans' && (
-              <PlansSection
-                backendState={backendState}
-                activePlan={activePlan}
-                setActivePlan={setActivePlan}
-                allowedSections={teamSections}
-                draftSession={draftSession}
-                refreshBackend={refreshBackend}
-                setOperationNotice={setOperationNotice}
-              />
-            )}
-            {activeSection === 'payments' && (
-              <PaymentsSection
-                backendState={backendState}
-                refreshBackend={refreshBackend}
-                setOperationNotice={setOperationNotice}
-              />
-            )}
+            {activeSection === 'licenses' && (cylinderMode
+              ? <CylinderPlanPanel backendState={backendState} />
+              : <LicensesSection backendState={backendState} session={session} onRefreshLicense={refreshLicenseState} />)}
             {activeSection === 'square' && (
               <SquareSection
                 backendState={backendState}
@@ -794,8 +789,6 @@ function App() {
                 refreshBackend={refreshBackend}
                 operationNotice={operationNotice}
                 setOperationNotice={setOperationNotice}
-                activePlan={activePlan}
-                setActivePlan={setActivePlan}
               />
             )}
           </section></Suspense>
@@ -889,12 +882,11 @@ function CommandCenter({ commands, sections, onRun, onNavigate, onClose, backend
 
 function OperationsDrawer({ backendState, integrity, operationNotice, onClose, setActiveSection }) {
   const health = backendState.health || {}
-  const activePlan = backendState.entitlements?.activePlan || {}
+  const license = backendState.licenses?.[0] || {}
   const metrics = [
-    { label: 'Tier', value: activePlan.name || 'Silver', detail: activePlan.level || 'Basic' },
+    { label: 'License', value: license.status || 'Checking', detail: license.tier || backendState.entitlements?.activeTier || 'Silver' },
     { label: 'Store', value: health.encryptedAtRest ? 'Encrypted' : 'Pending', detail: health.databaseExists ? 'Online' : 'Waiting' },
-    { label: 'Billing', value: `${health.billingProfileCount ?? 0}`, detail: 'profiles' },
-    { label: 'Stripe', value: `${health.stripeConnectionCount ?? 0}`, detail: 'connections' },
+    { label: 'Seats', value: `${backendState.licenses?.length ?? 0}`, detail: 'licensed users' },
     { label: 'PDFs', value: `${health.pdfCount ?? 0}`, detail: 'generated' },
     { label: 'Risk', value: `${health.openFraudSignalCount ?? 0}`, detail: 'open signals' },
   ]
@@ -923,9 +915,9 @@ function OperationsDrawer({ backendState, integrity, operationNotice, onClose, s
         ))}
       </div>
       <div className="drawer-stack">
-        <button type="button" onClick={() => jump('plans')}>
+        <button type="button" onClick={() => jump('licenses')}>
           <BadgeCheck size={17} />
-          <span>Plans, billing, Stripe</span>
+          <span>License status</span>
         </button>
         <button type="button" onClick={() => jump('tools')}>
           <BriefcaseBusiness size={17} />
@@ -959,8 +951,6 @@ function navBadge(section, backendState) {
     support: backendState.supportTickets?.length,
     tools: health.pdfCount,
     accounts: backendState.userProfiles?.length,
-    plans: backendState.entitlements?.activePlan?.name || health.activeTier,
-    payments: backendState.stripeConnections?.length,
     square: backendState.squareConnections?.length,
     security: health.openFraudSignalCount,
     settings: Object.keys(backendState.appToggles || {}).length,
@@ -990,7 +980,7 @@ function SplashScreen({ theme }) {
   )
 }
 
-function LoginScreen({ draftSession, updateDraft, signIn, theme, setTheme, backendError, authMode, setAuthMode, activePlan, setActivePlan, verification, setVerification, verifyEmail }) {
+function LoginScreen({ draftSession, updateDraft, signIn, theme, setTheme, backendError, authMode, setAuthMode, verification, setVerification, verifyEmail }) {
   const [loginStep, setLoginStep] = useState('username')
   const [usernameCheck, setUsernameCheck] = useState(null)
   const [checkingUsername, setCheckingUsername] = useState(false)
@@ -1005,7 +995,6 @@ function LoginScreen({ draftSession, updateDraft, signIn, theme, setTheme, backe
   const isTeam = authMode === 'team' || authMode === 'manager' || authMode === 'staff' || authMode === 'sign-in'
   const isCustomer = authMode === 'customer' || authMode === 'customer-enroll'
   const isCustomerEnroll = authMode === 'customer-enroll'
-  const isPlans = authMode === 'plans'
   const isHelp = authMode === 'help'
   const isVerify = authMode === 'verify'
   const isExistingAccount = !isCreate && !isCustomerEnroll
@@ -1084,10 +1073,6 @@ function LoginScreen({ draftSession, updateDraft, signIn, theme, setTheme, backe
       setRequestingPasswordReset(false)
     }
   }
-  function choosePlan(planId) {
-    setActivePlan(planId)
-    setAuthMode('create')
-  }
   return (
     <main className="login-screen">
       <section className="login-brand-panel">
@@ -1114,12 +1099,9 @@ function LoginScreen({ draftSession, updateDraft, signIn, theme, setTheme, backe
           <button className={isCustomer ? 'active' : ''} type="button" onClick={() => setAuthMode('customer')}>Customer Access</button>
           <button className={isTeam ? 'active' : ''} type="button" onClick={() => setAuthMode('team')}>OverHead Team</button>
           <button className={isCreate ? 'active' : ''} type="button" onClick={() => setAuthMode('create')}>Create Workspace</button>
-          <button className={isPlans ? 'active' : ''} type="button" onClick={() => setAuthMode('plans')}>Plans</button>
           <button className={isHelp ? 'active' : ''} type="button" onClick={() => setAuthMode('help')}>Help</button>
         </div>
-        {isPlans ? (
-          cylinderMode ? <CylinderPlanPanel /> : <PublicPlanSelector activePlan={activePlan} choosePlan={choosePlan} />
-        ) : isVerify ? (
+        {isVerify ? (
           <VerificationPanel
             verification={verification}
             setVerification={setVerification}
@@ -1133,7 +1115,7 @@ function LoginScreen({ draftSession, updateDraft, signIn, theme, setTheme, backe
           <>
         <h2>{isCreate ? 'Create workspace' : isCustomerEnroll ? 'Create customer account' : isCustomer ? 'Customer access' : 'OverHead Team access'}</h2>
         <p>{isCreate
-          ? cylinderMode ? 'Create the shared account for this Cylinder host. Evaluation and activation details are available under Plans after sign-in.' : `Selected plan: ${selectedPlanName(activePlan)}. This creates the shared website and desktop workspace account.`
+          ? cylinderMode ? 'Create the shared account for this Cylinder host. License and deployment details are provided by your administrator.' : 'Create the shared OverHead workspace account. Your workspace license can be reviewed after sign-in.'
           : isCustomer
             ? isCustomerEnroll ? 'Use the workspace code in your OverHead customer invitation to activate your separate customer account.' : 'Use the customer account issued by your service team. Customer access is kept separate from internal office records and controls.'
             : 'For Members, Managers, and Administrators. Your role controls the dashboard tools you can open after sign-in.'}</p>
@@ -1145,7 +1127,7 @@ function LoginScreen({ draftSession, updateDraft, signIn, theme, setTheme, backe
         )}
         <div className="access-lane-note" role="status">
           <strong>{isCustomer ? 'Customer account required' : 'Team account required'}</strong>
-          <span>{isCustomer ? 'Customer Members can request support without opening the internal office console.' : 'Members use daily work and support tools. Managers add team operations. Administrators control people, plans, billing, and settings.'}</span>
+          <span>{isCustomer ? 'Customer Members can request support without opening the internal office console.' : 'Members use daily work and support tools. Managers add team operations. Administrators control people, license status, and settings. Subscription management opens separately in the Billing module.'}</span>
         </div>
         {(!isExistingAccount || loginStep === 'username')
           ? <FormField label="Username (email address)" type="email" autoComplete="username" required value={draftSession.email} onChange={(value) => { usernameRequestRef.current += 1; setCheckingUsername(false); setUsernameCheck(null); updateDraft('email', value); updateDraft('desktopPassword', '') }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); continueToPassword() } }} placeholder={isCustomer ? 'customer@example.com' : 'team@example.com'} />
@@ -1621,9 +1603,7 @@ function sectionTitle(section) {
     support: 'Legal And Support',
     tools: 'Office Tools',
     accounts: 'User Accounts',
-    licenses: 'Licenses And Team Access',
-    plans: 'Plan Entitlements',
-    payments: 'Stripe Payments',
+    licenses: 'License status',
     square: 'Square Connection',
     security: 'Security And Recovery',
     settings: 'Settings',
@@ -2572,101 +2552,40 @@ function AccountsSection({ backendState, session, refreshBackend, setOperationNo
   )
 }
 
-function LicensesSection({ backendState, refreshBackend, setOperationNotice }) {
-  const [employee, setEmployee] = useState({
-    employeeName: '',
-    email: '',
-    jobTitle: '',
-    accessLevel: 'Support',
-    expiresAt: '',
-  })
-
-  function updateEmployee(key, value) {
-    setEmployee((current) => ({ ...current, [key]: value }))
+function LicensesSection({ backendState, session, onRefreshLicense }) {
+  const entitlement = backendState?.entitlements || {}
+  const license = (backendState?.licenses || []).find((item) => item.email === session?.email) || backendState?.licenses?.[0]
+  const [refreshing, setRefreshing] = useState(false)
+  const [refreshNotice, setRefreshNotice] = useState('')
+  const [refreshError, setRefreshError] = useState('')
+  async function refreshLicense() {
+    setRefreshing(true); setRefreshNotice(''); setRefreshError('')
+    try {
+      if (!await onRefreshLicense?.()) throw new Error('The license service could not be reached. Your last known license state is still shown.')
+      setRefreshNotice('License status refreshed.')
+    } catch (error) { setRefreshError(error.message || 'License status could not be refreshed.') }
+    finally { setRefreshing(false) }
   }
-
-  async function refreshUserLicense(email) {
-    if (!window.overheadBackend?.refreshUserLicense) return
-    await window.overheadBackend.refreshUserLicense({ email })
-    setOperationNotice(`License refreshed for ${email}.`)
-    await refreshBackend()
+  async function openBillingModule() {
+    try { await window.overheadBackend?.openBillingModule?.() }
+    catch (error) { window.alert(userFacingError(error, 'The Billing module could not be opened.')) }
   }
-
-  async function issueEmployeeLicense() {
-    if (!window.overheadBackend?.createEmployeeLicense) return
-    await window.overheadBackend.createEmployeeLicense(employee)
-    setOperationNotice(`OverHead employee license issued to ${employee.email}.`)
-    setEmployee({ employeeName: '', email: '', jobTitle: '', accessLevel: 'Support', expiresAt: '' })
-    await refreshBackend()
-  }
-
-  async function changeEmployeeStatus(employeeLicenseId, status) {
-    if (!window.overheadBackend?.updateEmployeeLicense) return
-    await window.overheadBackend.updateEmployeeLicense({ employeeLicenseId, status })
-    setOperationNotice(`Employee license marked ${status.toLowerCase()}.`)
-    await refreshBackend()
-  }
-
-  return (
-    <section className="panel page-panel">
-      <div className="section-head">
-        <div>
-          <p className="eyebrow">Licensing</p>
-          <h2>Profile subscriptions and OverHead team access</h2>
-        </div>
-        <BadgeCheck size={20} />
-      </div>
-      <p className="section-copy">Every OverHead user profile has its own license number and is linked to a subscription number. Internal OverHead employees are kept in a separate, owner-managed license register.</p>
-      <div className="settings-layout">
-        <div className="feature-list">
-          <div className="support-item">
-            <strong>User licenses</strong>
-            <span>{(backendState.licenses || []).length} profile-linked license{(backendState.licenses || []).length === 1 ? '' : 's'}</span>
-          </div>
-          {(backendState.licenses || []).map((license) => (
-            <div className="support-item" key={license.id}>
-              <strong>{license.holder_name || license.email}</strong>
-              <span>{license.status} - {license.tier} plan</span>
-              <p>License: {license.license_number}<br />Subscription: {license.subscription_number}</p>
-              <small>{license.email} - renewed {license.renewed_at ? new Date(license.renewed_at).toLocaleDateString() : 'not yet'}</small>
-              <button className="mini-button" type="button" onClick={() => refreshUserLicense(license.email)}>Refresh License</button>
-            </div>
-          ))}
-        </div>
-        <div className="profile-form">
-          <div className="backend-health">
-            <strong>OverHead employee licenses</strong>
-            <span>These are separate from customer-business staff accounts. Only an OverHead owner can issue or suspend them.</span>
-          </div>
-          <FormField label="Employee name" value={employee.employeeName} onChange={(value) => updateEmployee('employeeName', value)} placeholder="Employee name" />
-          <FormField label="Employee email" value={employee.email} onChange={(value) => updateEmployee('email', value)} placeholder="employee@overhead.com" />
-          <FormField label="Job title" value={employee.jobTitle} onChange={(value) => updateEmployee('jobTitle', value)} placeholder="Support specialist" />
-          <label>Access level
-            <select value={employee.accessLevel} onChange={(event) => updateEmployee('accessLevel', event.target.value)}>
-              <option>Support</option><option>Operations</option><option>Management</option><option>Administrator</option>
-            </select>
-          </label>
-          <label>Expiration date (optional)<input type="date" value={employee.expiresAt} onChange={(event) => updateEmployee('expiresAt', event.target.value)} /></label>
-          <button className="primary-action" type="button" onClick={issueEmployeeLicense}>Issue Employee License</button>
-          <div className="approval-list license-list">
-            {(backendState.employeeLicenses || []).map((license) => (
-              <article key={license.id}>
-                <div>
-                  <strong>{license.employee_name} - {license.status}</strong>
-                  <span>{license.job_title} - {license.access_level}</span>
-                  <small>Employee: {license.employee_number}<br />License: {license.employee_license_number}</small>
-                </div>
-                <div className="button-row">
-                  {license.status !== 'Active' && <button className="mini-button" type="button" onClick={() => changeEmployeeStatus(license.id, 'Active')}>Restore</button>}
-                  {license.status === 'Active' && <button className="mini-button" type="button" onClick={() => changeEmployeeStatus(license.id, 'Suspended')}>Suspend</button>}
-                </div>
-              </article>
-            ))}
-          </div>
-        </div>
-      </div>
-    </section>
-  )
+  return <section className="panel page-panel">
+    <div className="section-head"><div><p className="eyebrow">License</p><h2>Workspace access</h2></div><BadgeCheck size={20} /></div>
+    <p className="section-copy">OverHead reads the workspace license issued by the separate Billing module and applies its access limits here. Subscription, payment, and license management live in Billing.</p>
+    <div className="backend-health">
+      <strong>{license?.status || (entitlement.subscription?.payment_status === 'trial' ? 'Trial' : entitlement.subscription?.payment_status === 'paid' ? 'Active' : 'License not confirmed')}</strong>
+      <span>{license?.tier || entitlement.activeTier || 'Silver'} license</span>
+      <span>License number: {license?.license_number || 'Pending'}</span>
+      <span>Subscription reference: {license?.subscription_number || entitlement.subscription?.subscription_number || 'Pending'}</span>
+      {entitlement.activePlan?.maxCustomers != null && <span>Customer limit: {entitlement.activePlan.maxCustomers}</span>}
+      {entitlement.activePlan?.maxUsers != null && <span>User limit: {entitlement.activePlan.maxUsers}</span>}
+    </div>
+    {refreshError && <p className="form-error" role="alert">{refreshError}</p>}
+    {refreshNotice && <p className="form-success" role="status">{refreshNotice}</p>}
+    <button className="ghost-button" type="button" onClick={refreshLicense} disabled={refreshing}>{refreshing ? 'Refreshing license…' : 'Refresh license status'}</button>
+    {session?.role === 'Owner' && window.overheadBackend?.openBillingModule && <button className="primary-action" type="button" onClick={openBillingModule}>Open Billing and License Manager</button>}
+  </section>
 }
 
 function CylinderPlanPanel({ backendState }) {
@@ -2694,132 +2613,6 @@ function CylinderPlanPanel({ backendState }) {
       <span>Updates: Cylinder channel</span>
     </div>}
   </section>
-}
-
-function PlansSection(props) {
-  return cylinderMode ? <CylinderPlanPanel backendState={props.backendState} /> : <BillingModule {...props} />
-}
-
-function PaymentsSection({ backendState, refreshBackend, setOperationNotice }) {
-  const [stripeBusy, setStripeBusy] = useState(false)
-  const [stripeError, setStripeError] = useState('')
-  const connector = backendState.stripeConnector || {}
-  async function runStripeAction(action) {
-    if (stripeBusy) return
-    setStripeBusy(true)
-    setStripeError('')
-    try { await action() }
-    catch (error) { setStripeError(userFacingError(error, 'Stripe could not complete this action.')) }
-    finally { setStripeBusy(false); await refreshBackend() }
-  }
-  async function syncBilling() {
-    const result = await window.overheadBackend.syncStripeBilling()
-    setOperationNotice(result.message)
-  }
-  const [stripeDraft, setStripeDraft] = useState({ mode: 'test', clientId: '', accountId: '', publishableKey: '' })
-  const [importDraft, setImportDraft] = useState({ accountId: '', businessName: '', managerEmail: '', purchasedTier: 'silver', paymentStatus: 'paid', externalCustomerId: '', externalSubscriptionId: '', customerCount: 0, subscriptionCount: 0, invoiceCount: 0, paymentCount: 0 })
-
-  function updateStripeDraft(key, value) {
-    setStripeDraft((current) => ({ ...current, [key]: value }))
-  }
-
-  function updateImportDraft(key, value) {
-    setImportDraft((current) => ({ ...current, [key]: value }))
-  }
-
-  async function openStripe() {
-    const result = await window.overheadBackend.openStripeAuthorization()
-    setOperationNotice(result.message)
-  }
-
-  async function saveStripe() {
-    await window.overheadBackend.saveStripeConnection(stripeDraft)
-    setOperationNotice('Test details saved. Account authorization has not been verified.')
-    await refreshBackend()
-  }
-
-  async function importStripe() {
-    await window.overheadBackend.importStripeSnapshot(importDraft)
-    setOperationNotice('Stripe summary imported.')
-    await refreshBackend()
-  }
-
-  return (
-    <section className="panel page-panel">
-      <div className="section-head">
-        <div>
-          <p className="eyebrow">Stripe</p>
-          <h2>Connect payments</h2>
-        </div>
-        <ReceiptText size={20} />
-      </div>
-      {stripeError && <p className="form-error" role="alert">{stripeError}</p>}
-      <div className="backend-health" aria-live="polite">
-        <strong>Shared billing: {connector.status || 'Not checked'}</strong>
-        <span>{connector.sharedSignIn ? 'Shared account signed in' : 'Shared account sign-in required'}</span>
-        <span>{connector.tier ? `${connector.tier.toUpperCase()} â€” ${String(connector.billing_status || '').replaceAll('_', ' ')}` : 'Sync to check the plan shown on your website account.'}</span>
-        <span>{connector.message}</span>
-        <small>Last successful sync: {connector.last_synced_at ? new Date(connector.last_synced_at).toLocaleString() : 'Never'}. Refreshes every five minutes while signed in.</small>
-        <button className="primary-action" type="button" disabled={stripeBusy || !connector.sharedSignIn} onClick={() => runStripeAction(syncBilling)}>{stripeBusy ? 'Workingâ€¦' : 'Sync Shared Plan and License'}</button>
-        <small>This checks OverHeadâ€™s shared billing records. It does not authorize a Stripe merchant account or charge a card.</small>
-      </div>
-      <div className="tool-grid">
-        <div className="backend-health">
-          <strong>Step 1: Prepare test mode in browser</strong>
-          <span>OverHead opens Stripeâ€™s test dashboard. Live checkout, webhooks, and payment confirmation stay disabled until the secure server is deployed.</span>
-          <button className="primary-action" type="button" disabled={stripeBusy} onClick={() => runStripeAction(openStripe)}>Open Stripe Test Dashboard</button>
-        </div>
-        <div className="backend-health">
-          <strong>Step 2: Save non-secret test details</strong>
-          <label>
-            Mode
-            <input value="Test only" readOnly />
-          </label>
-          <FormField label="Client ID" value={stripeDraft.clientId} onChange={(value) => updateStripeDraft('clientId', value)} placeholder="ca_..." />
-          <FormField label="Account ID" value={stripeDraft.accountId} onChange={(value) => updateStripeDraft('accountId', value)} placeholder="acct_..." />
-          <FormField label="Publishable key" value={stripeDraft.publishableKey} onChange={(value) => updateStripeDraft('publishableKey', value)} placeholder="pk_test_..." />
-          <p className="form-hint">Never enter secret keys or webhook signing secrets in OverHead. Those belong only in the future server environment.</p>
-          <button className="ghost-button" type="button" disabled={stripeBusy} onClick={() => runStripeAction(saveStripe)}>Save Test Details</button>
-        </div>
-        <div className="backend-health">
-          <strong>Step 3: Record test-only reference data</strong>
-          <FormField label="Business name" value={importDraft.businessName} onChange={(value) => updateImportDraft('businessName', value)} placeholder="Business name" />
-          <FormField label="Account ID" value={importDraft.accountId} onChange={(value) => updateImportDraft('accountId', value)} placeholder="acct_..." />
-          <FormField label="Manager email" value={importDraft.managerEmail} onChange={(value) => updateImportDraft('managerEmail', value)} placeholder="manager@example.com" />
-          <label>
-            Paid tier
-            <select value={importDraft.purchasedTier} onChange={(event) => updateImportDraft('purchasedTier', event.target.value)}>
-              <option value="silver">Silver</option>
-              <option value="gold">Gold</option>
-              <option value="black">Black</option>
-            </select>
-          </label>
-          <label>
-            Payment status
-            <select value={importDraft.paymentStatus} onChange={(event) => updateImportDraft('paymentStatus', event.target.value)}>
-              <option value="paid">Paid</option>
-              <option value="trial">Trial</option>
-              <option value="past_due">Past due</option>
-              <option value="canceled">Canceled</option>
-            </select>
-          </label>
-          <FormField label="Stripe customer ID" value={importDraft.externalCustomerId} onChange={(value) => updateImportDraft('externalCustomerId', value)} placeholder="cus_..." />
-          <FormField label="Stripe subscription ID" value={importDraft.externalSubscriptionId} onChange={(value) => updateImportDraft('externalSubscriptionId', value)} placeholder="sub_..." />
-          <FormField label="Customers" value={String(importDraft.customerCount)} onChange={(value) => updateImportDraft('customerCount', value)} placeholder="0" />
-          <FormField label="Subscriptions" value={String(importDraft.subscriptionCount)} onChange={(value) => updateImportDraft('subscriptionCount', value)} placeholder="0" />
-          <FormField label="Invoices" value={String(importDraft.invoiceCount)} onChange={(value) => updateImportDraft('invoiceCount', value)} placeholder="0" />
-          <FormField label="Payments" value={String(importDraft.paymentCount)} onChange={(value) => updateImportDraft('paymentCount', value)} placeholder="0" />
-          <button className="ghost-button" type="button" disabled={stripeBusy} onClick={() => runStripeAction(importStripe)}>Save Test Reference</button>
-          <p className="form-hint">Saving reference data never changes a subscription or grants paid access. Only a verified server webhook will do that.</p>
-        </div>
-        <div className="backend-health">
-          <strong>Saved Stripe data</strong>
-          <span>{backendState.stripeConnections?.length ?? 0} connections - {backendState.stripeImports?.length ?? 0} imports - {backendState.paymentRecords?.length ?? 0} payments read</span>
-          {(backendState.stripeImports || []).slice(0, 3).map((item) => <small key={item.id}>{item.business_name || item.account_id} - {item.payment_count} payments</small>)}
-        </div>
-      </div>
-    </section>
-  )
 }
 
 function ImportsSection({ backendState, refreshBackend, setOperationNotice }) {

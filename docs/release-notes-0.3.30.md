@@ -12,14 +12,16 @@
 
 ## Sign-in and interaction polish
 
-- Unified sign-in tab sizing, active states, inputs, buttons, and focus indicators across the Customer, Team, Workspace creation, Plans, and Help modes.
+- Unified sign-in tab sizing, active states, inputs, buttons, and focus indicators across the Customer, Team, Workspace creation, and Help modes.
 - Refreshed the sign-in layout with a paired brand/access panel, clearer type hierarchy, and responsive spacing.
 - Updated the helper copy to match the sidebar navigation model.
 
 ## Billing and package surfaces
 
-- Includes the dedicated owner-only Billing window route (`--billing`) and its restricted Electron preload boundary.
-- The Billing UI exposes profile and plan flows through the app's billing APIs. This build does not prove that paid checkout, webhooks, or a production billing service are configured.
+- Centralizes subscription tiers, payment references, billing-profile workflows, and license issuance in the dedicated owner-only Billing window (`--billing`).
+- OverHead retains license reading and entitlement enforcement. It refreshes an open workspace when Billing issues an update, checks the local license once a minute, and provides a manual refresh.
+- The dedicated Billing preload exposes billing and license-management APIs. The OverHead preload keeps license reads and the action to open Billing; its other APIs remain limited to workspace functionality.
+- This build does not prove that paid checkout, webhooks, or a production billing service are configured.
 - `npm run dist:win` builds the renderer, Install Manager companion, unpacked Desktop app, and Windows NSIS installer.
 
 ## Local artifact status

@@ -282,3 +282,9 @@ html[data-theme='dark'] .oh-billing-window { background: #1a1a1a; }
   html[data-theme='system'] .oh-billing .oh-checkout-heading > button { color: #f3f3f3; background: #303030; border-color: #555; }
   html[data-theme='system'] .oh-billing-window { background: #1a1a1a; }
 }
+.oh-billing-workspace { display: grid; gap: 14px; }
+.oh-billing-module-tabs { display: flex; flex-wrap: wrap; gap: 7px; padding: 6px; border: 1px solid var(--line, #d7dfe4); border-radius: 13px; background: var(--panel, #fff); }
+.oh-billing-module-tabs button { min-height: 38px; padding: 8px 15px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--muted, #53636f); font: inherit; font-weight: 700; cursor: pointer; }
+.oh-billing-module-tabs button:hover { background: var(--surface, #f2f5f7); }
+.oh-billing-module-tabs button.active { border-color: var(--accent, #267c71); background: var(--accent, #267c71); color: #fff; }
+.oh-billing-workspace > .panel { min-width: 0; }\n

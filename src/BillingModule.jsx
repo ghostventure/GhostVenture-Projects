@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { BadgeCheck, Check, CreditCard, FileText, LockKeyhole, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react'
+import { BadgeCheck, Check, CreditCard, FileText, LockKeyhole, ReceiptText, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react'
 import './BillingModule.css'
 
 export const planTiers = [
@@ -7,25 +7,6 @@ export const planTiers = [
   { id: 'gold', name: 'Gold', level: 'Advanced', audience: 'Busy local service office', price: '$129/mo', additionalSeatPrice: '$64, $32, $16, then $14.99 minimum/mo', summary: 'Advanced workflow support for offices that would otherwise stack scheduling, CRM, and helpdesk tools.', features: ['1 included user seat', '1,500 customer records', 'Workflow automation', 'Legal center', 'Priority support'] },
   { id: 'black', name: 'Black', level: 'Premium', audience: 'High-touch business with sensitive records', price: '$299/mo', additionalSeatPrice: '$149, $74, $37, $18, then $14.99 minimum/mo', summary: 'Premium protection and recovery for sensitive records, higher-volume offices, and white-glove setup.', features: ['1 included user seat', '10,000 customer records', 'Encrypted local store', 'Audit ledger', 'Concierge setup'] },
 ]
-
-export function selectedPlanName(planId) {
-  return planTiers.find((plan) => plan.id === planId)?.name || 'Silver'
-}
-
-export function PublicPlanSelector({ activePlan, choosePlan }) {
-  return <>
-    <h2>Choose the desk size</h2>
-    <p>Selecting a tier starts registration. Workspace data stays locked until an account signs in.</p>
-    <div className="public-plan-stack">
-      {planTiers.map((plan) => <button className={activePlan === plan.id ? 'public-plan active' : 'public-plan'} type="button" key={plan.id} onClick={() => choosePlan(plan.id)}>
-        <strong>{plan.name}</strong>
-        <span>{plan.level} - {plan.price}</span>
-        <p>{plan.summary}</p>
-        <small>{plan.features.slice(0, 4).join(' / ')}</small>
-      </button>)}
-    </div>
-  </>
-}
 
 const initialBilling = {
   legalName: '', billingEmail: '', phone: '', addressLine1: '', addressLine2: '', city: '', region: '', postalCode: '', country: 'US',
@@ -47,8 +28,10 @@ function displayError(error, fallback) {
   return message || fallback
 }
 
-export default function BillingModule({ backendState, activePlan, setActivePlan, draftSession, refreshBackend, setOperationNotice }) {
+export default function BillingModule({ backendState, draftSession, session, refreshBackend, setOperationNotice }) {
   const saved = backendState?.savedFormMemory?.billing || {}
+  const [moduleView, setModuleView] = useState('subscription')
+  const [activePlan, setActivePlan] = useState(() => backendState?.entitlements?.activeTier || 'silver')
   const [billing, setBilling] = useState(() => ({ ...initialBilling, ...saved, billingEmail: saved.billingEmail || draftSession?.email || '' }))
   const [checkout, setCheckout] = useState(null)
   const [billingError, setBillingError] = useState('')
@@ -56,25 +39,15 @@ export default function BillingModule({ backendState, activePlan, setActivePlan,
   const [billingBusy, setBillingBusy] = useState(false)
   const [billingActivity, setBillingActivity] = useState([])
   const activeTier = backendState?.entitlements?.activeTier || 'silver'
+  useEffect(() => setActivePlan(activeTier), [activeTier])
   const currentPlan = planTiers.find((plan) => plan.id === activeTier) || planTiers[0]
   const selectedPlan = planTiers.find((plan) => plan.id === activePlan) || planTiers[0]
   const allPlans = planTiers.map((plan) => ({ ...plan, unlocked: isUnlocked(plan.id, activeTier) }))
-  const standaloneBillingWindow = new URLSearchParams(window.location.search).get('module') === 'billing'
 
   const postNotice = useCallback((message) => {
     setBillingNotice(message)
     setOperationNotice(message)
   }, [setOperationNotice])
-
-  async function openDedicatedWindow() {
-    setBillingError('')
-    try {
-      if (!window.overheadBackend?.openBillingModule) throw new Error('The Billing window is not available in this OverHead build.')
-      await window.overheadBackend.openBillingModule()
-    } catch (error) {
-      setBillingError(displayError(error, 'The billing window could not be opened.'))
-    }
-  }
 
   function updateBilling(key, value) {
     setBilling((current) => ({ ...current, [key]: value }))
@@ -134,6 +107,7 @@ export default function BillingModule({ backendState, activePlan, setActivePlan,
       await window.overheadBackend?.getRemoteEntitlements?.()
       await refreshBackend()
       setActivePlan('gold')
+      window.overheadBackend?.notifyLicenseUpdated?.()
       postNotice('Free Gold trial started. No card was charged. It ends ' + new Date(result.trialEndsAt).toLocaleDateString() + '.')
     } catch (error) {
       setBillingError(displayError(error, 'The free trial could not be started.'))
@@ -177,6 +151,7 @@ export default function BillingModule({ backendState, activePlan, setActivePlan,
         : amount.toLocaleString(undefined, { style: 'currency', currency: String(result.currency || 'usd').toUpperCase() }) + ' was sent back to the original payment method.'
       await window.overheadBackend?.getRemoteEntitlements?.()
       await refreshBackend()
+      window.overheadBackend?.notifyLicenseUpdated?.()
       postNotice('Subscription canceled. ' + refundSummary)
     } catch (error) {
       setBillingError(displayError(error, 'The subscription could not be canceled and refunded.'))
@@ -189,13 +164,18 @@ export default function BillingModule({ backendState, activePlan, setActivePlan,
     setCheckout(null)
     await window.overheadBackend?.getRemoteEntitlements?.()
     await refreshBackend()
+    window.overheadBackend?.notifyLicenseUpdated?.()
     postNotice('Payment submitted. Your plan will update after Stripe confirms it.')
   }, [postNotice, refreshBackend])
 
-  return <section className="panel page-panel oh-billing" aria-label="OverHead Billing">
+  return <div className="oh-billing-workspace">
+    <nav className="oh-billing-module-tabs" role="tablist" aria-label="Billing module">
+      {[['subscription', 'Subscription'], ['payments', 'Payments'], ['licenses', 'Licenses']].map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={moduleView === id} className={moduleView === id ? 'active' : ''} onClick={() => setModuleView(id)}>{label}</button>)}
+    </nav>
+    {moduleView === 'subscription' && <section className="panel page-panel oh-billing" aria-label="OverHead Billing">
     <header className="oh-billing-header">
       <div className="oh-billing-brand"><span className="oh-billing-mark"><CreditCard size={21} /></span><div><span className="oh-billing-kicker">OVERHEAD WORKSPACE</span><h2>OverHead Billing</h2><p>Plans, payment details, and workspace access in one place.</p></div></div>
-      <div className="oh-billing-header-actions"><div className="oh-billing-status"><span className="oh-status-icon"><ShieldCheck size={17} /></span><div><small>ACTIVE PLAN</small><strong>{currentPlan.name} <span>{currentPlan.level}</span></strong></div></div>{!standaloneBillingWindow && window.overheadBackend?.openBillingModule && <button className="oh-open-window" type="button" onClick={openDedicatedWindow}>Open dedicated window</button>}</div>
+      <div className="oh-billing-header-actions"><div className="oh-billing-status"><span className="oh-status-icon"><ShieldCheck size={17} /></span><div><small>ACTIVE PLAN</small><strong>{currentPlan.name} <span>{currentPlan.level}</span></strong></div></div></div>
     </header>
 
     {billingError && <div className="oh-billing-alert" role="alert">{billingError}</div>}
@@ -260,11 +240,119 @@ export default function BillingModule({ backendState, activePlan, setActivePlan,
     </section>
 
     {checkout && <EmbeddedBillingCheckout checkout={checkout} onClose={() => setCheckout(null)} onComplete={checkoutComplete} />}
-  </section>
+  </section>}
+    {moduleView === 'payments' && <BillingPaymentsModule backendState={backendState} refreshBackend={refreshBackend} setOperationNotice={setOperationNotice} />}
+    {moduleView === 'licenses' && <BillingLicensesModule backendState={backendState} refreshBackend={refreshBackend} setOperationNotice={setOperationNotice} session={session} />}
+  </div>
 }
 
 function BillingField({ label, value, onChange, placeholder, type = 'text' }) {
   return <label className="oh-billing-field"><span>{label}</span><input type={type} value={value || ''} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} autoComplete="off" /></label>
+}
+
+function BillingPaymentsModule({ backendState, refreshBackend, setOperationNotice }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const connector = backendState?.stripeConnector || {}
+  const [stripeDraft, setStripeDraft] = useState({ mode: 'test', clientId: '', accountId: '', publishableKey: '' })
+  const [importDraft, setImportDraft] = useState({ accountId: '', businessName: '', managerEmail: '', purchasedTier: 'silver', paymentStatus: 'paid', externalCustomerId: '', externalSubscriptionId: '', customerCount: 0, subscriptionCount: 0, invoiceCount: 0, paymentCount: 0 })
+  const update = (setter, key, value) => setter((current) => ({ ...current, [key]: value }))
+  async function run(action) {
+    if (busy) return
+    setBusy(true); setError(''); setNotice('')
+    try {
+      const message = await action()
+      if (message) { setNotice(message); setOperationNotice(message) }
+    }
+    catch (reason) { setError(displayError(reason, 'The billing operation could not be completed.')) }
+    finally { setBusy(false); await refreshBackend() }
+  }
+  async function syncBilling() {
+    const result = await window.overheadBackend.syncStripeBilling()
+    window.overheadBackend?.notifyLicenseUpdated?.()
+    return result.message
+  }
+  async function openStripe() {
+    const result = await window.overheadBackend.openStripeAuthorization()
+    return result.message
+  }
+  async function saveStripe() {
+    await window.overheadBackend.saveStripeConnection(stripeDraft)
+    return 'Test details saved. Account authorization has not been verified.'
+  }
+  async function importStripe() {
+    await window.overheadBackend.importStripeSnapshot(importDraft)
+    return 'Stripe summary imported.'
+  }
+  return <section className="panel page-panel">
+    <div className="section-head"><div><p className="eyebrow">Payments</p><h2>Billing service and payment references</h2></div><ReceiptText size={20} /></div>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    {notice && <p className="form-success" role="status">{notice}</p>}
+    <div className="backend-health" aria-live="polite">
+      <strong>Shared billing: {connector.status || 'Not checked'}</strong>
+      <span>{connector.sharedSignIn ? 'Shared account signed in' : 'Shared account sign-in required'}</span>
+      <span>{connector.tier ? `${connector.tier.toUpperCase()} — ${String(connector.billing_status || '').replaceAll('_', ' ')}` : 'Sync to check the plan shown on your website account.'}</span>
+      <span>{connector.message}</span>
+      <small>Last successful sync: {connector.last_synced_at ? new Date(connector.last_synced_at).toLocaleString() : 'Never'}.</small>
+      <button className="primary-action" type="button" disabled={busy || !connector.sharedSignIn} onClick={() => run(syncBilling)}>{busy ? 'Working…' : 'Sync plan and license'}</button>
+      <small>This reads the shared billing record. It does not authorize a merchant account or charge a card.</small>
+    </div>
+    <div className="tool-grid">
+      <div className="backend-health"><strong>Stripe test mode</strong><span>Open the Stripe test dashboard. Live checkout and webhooks require secure server configuration.</span><button className="primary-action" type="button" disabled={busy} onClick={() => run(openStripe)}>Open Stripe Test Dashboard</button></div>
+      <div className="backend-health"><strong>Save non-secret test details</strong><label>Mode<input value="Test only" readOnly /></label>
+        <BillingAdminField label="Client ID" value={stripeDraft.clientId} onChange={(value) => update(setStripeDraft, 'clientId', value)} placeholder="ca_..." />
+        <BillingAdminField label="Account ID" value={stripeDraft.accountId} onChange={(value) => update(setStripeDraft, 'accountId', value)} placeholder="acct_..." />
+        <BillingAdminField label="Publishable key" value={stripeDraft.publishableKey} onChange={(value) => update(setStripeDraft, 'publishableKey', value)} placeholder="pk_test_..." />
+        <p className="form-hint">Never enter secret keys or webhook signing secrets here.</p><button className="ghost-button" type="button" disabled={busy} onClick={() => run(saveStripe)}>Save Test Details</button>
+      </div>
+      <div className="backend-health"><strong>Import test-only reference data</strong>
+        <BillingAdminField label="Business name" value={importDraft.businessName} onChange={(value) => update(setImportDraft, 'businessName', value)} />
+        <BillingAdminField label="Account ID" value={importDraft.accountId} onChange={(value) => update(setImportDraft, 'accountId', value)} placeholder="acct_..." />
+        <BillingAdminField label="Manager email" value={importDraft.managerEmail} onChange={(value) => update(setImportDraft, 'managerEmail', value)} placeholder="manager@example.com" />
+        <label>Paid tier<select value={importDraft.purchasedTier} onChange={(event) => update(setImportDraft, 'purchasedTier', event.target.value)}><option value="silver">Silver</option><option value="gold">Gold</option><option value="black">Black</option></select></label>
+        <label>Payment status<select value={importDraft.paymentStatus} onChange={(event) => update(setImportDraft, 'paymentStatus', event.target.value)}><option value="paid">Paid</option><option value="trial">Trial</option><option value="past_due">Past due</option><option value="canceled">Canceled</option></select></label>
+        <BillingAdminField label="Stripe customer ID" value={importDraft.externalCustomerId} onChange={(value) => update(setImportDraft, 'externalCustomerId', value)} placeholder="cus_..." />
+        <BillingAdminField label="Stripe subscription ID" value={importDraft.externalSubscriptionId} onChange={(value) => update(setImportDraft, 'externalSubscriptionId', value)} placeholder="sub_..." />
+        {['customerCount', 'subscriptionCount', 'invoiceCount', 'paymentCount'].map((key) => <BillingAdminField key={key} label={key.replace('Count', 's').replace(/^./, (letter) => letter.toUpperCase())} value={String(importDraft[key])} onChange={(value) => update(setImportDraft, key, value)} />)}
+        <button className="ghost-button" type="button" disabled={busy} onClick={() => run(importStripe)}>Save Test Reference</button><p className="form-hint">Reference data does not change subscriptions or grant paid access. A verified server event does that.</p>
+      </div>
+      <div className="backend-health"><strong>Saved Stripe data</strong><span>{backendState?.stripeConnections?.length ?? 0} connections · {backendState?.stripeImports?.length ?? 0} imports · {backendState?.paymentRecords?.length ?? 0} payments read</span>{(backendState?.stripeImports || []).slice(0, 3).map((item) => <small key={item.id}>{item.business_name || item.account_id} · {item.payment_count} payments</small>)}</div>
+    </div>
+  </section>
+}
+
+function BillingLicensesModule({ backendState, refreshBackend, setOperationNotice, session }) {
+  const [employee, setEmployee] = useState({ employeeName: '', email: '', jobTitle: '', accessLevel: 'Support', expiresAt: '' })
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  async function run(action, success) {
+    setError(''); setNotice('')
+    try { await action(); await refreshBackend(); window.overheadBackend?.notifyLicenseUpdated?.(); setNotice(success); setOperationNotice(success) }
+    catch (reason) { setError(displayError(reason, 'The license update could not be completed.')) }
+  }
+  const canManage = session?.role === 'Owner'
+  return <section className="panel page-panel">
+    <div className="section-head"><div><p className="eyebrow">Licenses</p><h2>Issued access and license records</h2></div><BadgeCheck size={20} /></div>
+    <p className="section-copy">Billing and license changes are managed here. OverHead reads these issued licenses to enforce workspace access and limits.</p>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    {notice && <p className="form-success" role="status">{notice}</p>}
+    <div className="settings-layout"><div className="feature-list"><div className="support-item"><strong>Workspace user licenses</strong><span>{(backendState?.licenses || []).length} issued</span></div>
+      {(backendState?.licenses || []).map((license) => <div className="support-item" key={license.id}><strong>{license.holder_name || license.email}</strong><span>{license.status} · {license.tier} license</span><p>License: {license.license_number}<br />Subscription: {license.subscription_number}</p><small>{license.email} · renewed {license.renewed_at ? new Date(license.renewed_at).toLocaleDateString() : 'not yet'}</small>{canManage && <button className="mini-button" type="button" onClick={() => run(() => window.overheadBackend.refreshUserLicense({ email: license.email }), `License refreshed for ${license.email}.`)}>Refresh license</button>}</div>)}
+    </div><div className="profile-form"><div className="backend-health"><strong>OverHead employee licenses</strong><span>These licenses are separate from customer workspace access. Only an OverHead owner can issue or suspend them.</span></div>
+      {canManage && <><BillingAdminField label="Employee name" value={employee.employeeName} onChange={(value) => setEmployee((current) => ({ ...current, employeeName: value }))} />
+        <BillingAdminField label="Employee email" value={employee.email} onChange={(value) => setEmployee((current) => ({ ...current, email: value }))} placeholder="employee@overhead.com" />
+        <BillingAdminField label="Job title" value={employee.jobTitle} onChange={(value) => setEmployee((current) => ({ ...current, jobTitle: value }))} placeholder="Support specialist" />
+        <label>Access level<select value={employee.accessLevel} onChange={(event) => setEmployee((current) => ({ ...current, accessLevel: event.target.value }))}><option>Support</option><option>Operations</option><option>Management</option><option>Administrator</option></select></label>
+        <label>Expiration date (optional)<input type="date" value={employee.expiresAt} onChange={(event) => setEmployee((current) => ({ ...current, expiresAt: event.target.value }))} /></label>
+        <button className="primary-action" type="button" onClick={() => run(async () => { await window.overheadBackend.createEmployeeLicense(employee); setEmployee({ employeeName: '', email: '', jobTitle: '', accessLevel: 'Support', expiresAt: '' }) }, `Employee license issued to ${employee.email}.`)}>Issue employee license</button></>}
+      <div className="approval-list license-list">{(backendState?.employeeLicenses || []).map((license) => <article key={license.id}><div><strong>{license.employee_name} · {license.status}</strong><span>{license.job_title} · {license.access_level}</span><small>Employee: {license.employee_number}<br />License: {license.employee_license_number}</small></div>{canManage && <div className="button-row"><button className="mini-button" type="button" onClick={() => run(() => window.overheadBackend.updateEmployeeLicense({ employeeLicenseId: license.id, status: license.status === 'Active' ? 'Suspended' : 'Active' }), `Employee license marked ${license.status === 'Active' ? 'suspended' : 'active'}.`)}>{license.status === 'Active' ? 'Suspend' : 'Restore'}</button></div>}</article>)}</div>
+    </div></div>
+  </section>
+}
+
+function BillingAdminField({ label, value, onChange, placeholder = '' }) {
+  return <label>{label}<input value={value ?? ''} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} autoComplete="off" /></label>
 }
 
 function EmbeddedBillingCheckout({ checkout, onClose, onComplete }) {

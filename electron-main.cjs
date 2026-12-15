@@ -1055,6 +1055,10 @@ if (singleInstanceLock) app.whenReady().then(async () => {
     ipcMain.handle('square:list-imports', trustedHandler(() => backend.listSquareImports()))
     ipcMain.handle('billing:create-embedded-checkout', trustedHandler((_event, payload) => backend.createEmbeddedCheckout(payload)))
     ipcMain.handle('billing:open-module', trustedHandler(() => { createBillingWindow(); return { opened: true } }))
+    ipcMain.on('billing:license-updated', (event) => {
+      if (event.sender !== billingWindow?.webContents) return
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('license:updated')
+    })
     ipcMain.handle('billing:start-free-gold-trial', trustedHandler(() => backend.startFreeGoldTrial()))
     ipcMain.handle('billing:cancel-with-unused-time-refund', trustedHandler(() => backend.cancelSubscriptionWithUnusedTimeRefund()))
     ipcMain.handle('billing:get-entitlements', trustedHandler(() => backend.getRemoteEntitlements()))
