@@ -2584,7 +2584,9 @@ function LicensesSection({ backendState, session, onRefreshLicense }) {
     {refreshError && <p className="form-error" role="alert">{refreshError}</p>}
     {refreshNotice && <p className="form-success" role="status">{refreshNotice}</p>}
     <button className="ghost-button" type="button" onClick={refreshLicense} disabled={refreshing}>{refreshing ? 'Refreshing license…' : 'Refresh license status'}</button>
-    {session?.role === 'Owner' && window.overheadBackend?.openBillingModule && <button className="primary-action" type="button" onClick={openBillingModule}>Open Billing and License Manager</button>}
+    {session?.role === 'Owner'
+      ? window.overheadBackend?.openBillingModule && <button className="primary-action" type="button" onClick={openBillingModule}>Change plan tier</button>
+      : <p className="section-copy">Plan tier changes are managed by the workspace owner in the Billing module.</p>}
   </section>
 }
 
