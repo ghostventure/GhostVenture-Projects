@@ -19,15 +19,17 @@
 ## Billing and package surfaces
 
 - Centralizes subscription tiers, payment references, billing-profile workflows, and license issuance in the dedicated owner-only Billing window (`--billing`).
-- OverHead retains license reading and entitlement enforcement. It refreshes an open workspace when Billing issues an update, checks the local license once a minute, and provides a manual refresh.
+- OverHead checks the Billing-issued workspace entitlement and matching member license once after shared sign-in. It validates workspace, Firebase UID, tier, subscription status, license status, and trial expiry before enabling plan features.
+- Missing, mismatched, expired, suspended, or unreachable license data pins the current process in Demo Mode. Reads and Billing remain available; workspace writes, background jobs, customer synchronization, and seat reservation are held until restart and fresh shared sign-in.
+- The License and Plans page hides cached plan features unless the remote license is verified. Billing events do not unlock a Demo Mode process, and Demo Mode skips timed retries. The existing five-minute billing sync remains active for sessions that passed verification.
 - The dedicated Billing preload exposes billing and license-management APIs. The OverHead preload keeps license reads and the action to open Billing; its other APIs remain limited to workspace functionality.
 - This build does not prove that paid checkout, webhooks, or a production billing service are configured.
 - `npm run dist:win` builds the renderer, Install Manager companion, unpacked Desktop app, and Windows NSIS installer.
 
 ## Local artifact status
 
-- Installer: `release/OverHead-Setup-0.3.30-win-x64.exe`.
+- Installer: `release/local-license-gate-20261215/OverHead-Setup-0.3.30-win-x64.exe`.
 - Unpacked app: `release/win-unpacked/`.
-- The local build log reports code signing was skipped. Treat these artifacts as unsigned local builds.
-- `release/latest.yml` was regenerated for 0.3.30. The retained `release/SHA256SUMS.txt` is an older mixed-product manifest and does not validate this installer.
-- No public upload or deployment is recorded by this note.
+- The local build log reports code signing was skipped. Treat these artifacts as unsigned local builds. The staged and installed unpacked trees match at 76 files. The app-data directory stayed at 27 files with no additions or removals; the encrypted store and its backup changed hashes during app startup/shutdown, while the other 25 file hashes matched the pre-update baseline.
+- `latest.yml` in the isolated staging directory is local-only. The retained top-level `release/SHA256SUMS.txt` is an older mixed-product manifest and does not validate this installer.
+- Source and documentation are pushed to the existing GitHub branch. No signed installer release, Firebase deployment, or public website update is included.

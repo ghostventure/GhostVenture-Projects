@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { BadgeCheck, Check, CreditCard, FileText, LockKeyhole, ReceiptText, RefreshCw, ShieldCheck, Sparkles } from 'lucide-react'
 import './BillingModule.css'
 
@@ -15,7 +15,7 @@ const initialBilling = {
 }
 
 function tierRank(tier = 'silver') {
-  return { silver: 1, gold: 2, black: 3 }[tier] || 1
+  return { silver: 1, gold: 2, black: 3 }[tier] || 0
 }
 
 function isUnlocked(planId, activeTier) {
@@ -38,19 +38,40 @@ export default function BillingModule({ backendState, draftSession, session, ref
   const [billingNotice, setBillingNotice] = useState('')
   const [billingBusy, setBillingBusy] = useState(false)
   const [billingActivity, setBillingActivity] = useState([])
-  const activeTier = backendState?.entitlements?.activeTier || 'silver'
-  useEffect(() => setActivePlan(activeTier), [activeTier])
+  const [billingActivityStatus, setBillingActivityStatus] = useState('idle')
+  const [billingActivityError, setBillingActivityError] = useState('')
+  const billingActionRef = useRef(false)
+  const billingActivityRequestRef = useRef(false)
+  const billingActivityRefreshPendingRef = useRef(false)
+  const verifiedPlan = backendState?.entitlements?.verification?.status === 'active'
+  const activeTier = verifiedPlan ? backendState?.entitlements?.activeTier || '' : ''
+  const demoMode = backendState?.entitlements?.verification?.status === 'demo'
+  useEffect(() => { if (verifiedPlan && activeTier) setActivePlan(activeTier) }, [activeTier, verifiedPlan])
   useEffect(() => window.overheadBackend?.onBillingNavigate?.((section) => {
     if (['subscription', 'payments', 'licenses'].includes(section)) setModuleView(section)
   }), [])
-  const currentPlan = planTiers.find((plan) => plan.id === activeTier) || planTiers[0]
+  const currentPlan = planTiers.find((plan) => plan.id === activeTier) || null
   const selectedPlan = planTiers.find((plan) => plan.id === activePlan) || planTiers[0]
-  const allPlans = planTiers.map((plan) => ({ ...plan, unlocked: isUnlocked(plan.id, activeTier) }))
+  const allPlans = planTiers.map((plan) => ({ ...plan, unlocked: verifiedPlan && isUnlocked(plan.id, activeTier) }))
+  const recentBillingActivity = [...billingActivity].sort((left, right) => (Date.parse(right[1] || '') || 0) - (Date.parse(left[1] || '') || 0))
 
   const postNotice = useCallback((message) => {
     setBillingNotice(message)
     setOperationNotice(message)
   }, [setOperationNotice])
+
+  function beginBillingAction() {
+    if (billingActionRef.current) return false
+    billingActionRef.current = true
+    setBillingError('')
+    setBillingBusy(true)
+    return true
+  }
+
+  function finishBillingAction() {
+    billingActionRef.current = false
+    setBillingBusy(false)
+  }
 
   function updateBilling(key, value) {
     setBilling((current) => ({ ...current, [key]: value }))
@@ -62,9 +83,7 @@ export default function BillingModule({ backendState, draftSession, session, ref
   }
 
   async function saveBillingAndTier() {
-    if (billingBusy) return
-    setBillingError('')
-    setBillingBusy(true)
+    if (!beginBillingAction()) return
     try {
       await persistBillingProfile()
       postNotice('Billing profile saved. Your selected tier is ready for secure checkout.')
@@ -72,14 +91,12 @@ export default function BillingModule({ backendState, draftSession, session, ref
     } catch (error) {
       setBillingError(displayError(error, 'The billing profile could not be saved.'))
     } finally {
-      setBillingBusy(false)
+      finishBillingAction()
     }
   }
 
   async function openEmbeddedCheckout() {
-    if (billingBusy) return
-    setBillingError('')
-    setBillingBusy(true)
+    if (!beginBillingAction()) return
     try {
       await persistBillingProfile()
       if (!window.overheadBackend?.createEmbeddedCheckout) throw new Error('The secure billing service is not available in this build yet.')
@@ -92,7 +109,7 @@ export default function BillingModule({ backendState, draftSession, session, ref
     } catch (error) {
       setBillingError(displayError(error, 'Secure checkout could not be opened.'))
     } finally {
-      setBillingBusy(false)
+      finishBillingAction()
     }
   }
 
@@ -102,8 +119,7 @@ export default function BillingModule({ backendState, draftSession, session, ref
       return
     }
     if (!window.confirm('Start your one free 90-day Gold trial? No card is required and no charge will be made.')) return
-    setBillingError('')
-    setBillingBusy(true)
+    if (!beginBillingAction()) return
     try {
       if (!window.overheadBackend?.startFreeGoldTrial) throw new Error('The secure free-trial service is not available in this build yet.')
       const result = await window.overheadBackend.startFreeGoldTrial({ acceptTrialPolicy: billing.freeTrialPolicyAcknowledged })
@@ -112,39 +128,59 @@ export default function BillingModule({ backendState, draftSession, session, ref
       setActivePlan('gold')
       window.overheadBackend?.notifyLicenseUpdated?.()
       postNotice('Free Gold trial started. No card was charged. It ends ' + new Date(result.trialEndsAt).toLocaleDateString() + '.')
+      await refreshBillingActivity()
     } catch (error) {
       setBillingError(displayError(error, 'The free trial could not be started.'))
     } finally {
-      setBillingBusy(false)
+      finishBillingAction()
     }
   }
 
   async function createReceipt() {
-    setBillingError('')
+    if (!beginBillingAction()) return
     try {
       if (!window.overheadBackend?.createSubscriptionReceipt) throw new Error('The receipt service is not available.')
       const result = await window.overheadBackend.createSubscriptionReceipt()
       postNotice('Full subscription receipt created: ' + result.pdfPath)
     } catch (error) {
       setBillingError(displayError(error, 'The receipt could not be created.'))
+    } finally {
+      finishBillingAction()
     }
   }
 
-  async function refreshBillingActivity() {
-    setBillingError('')
+  const refreshBillingActivity = useCallback(async () => {
+    if (billingActivityRequestRef.current) {
+      billingActivityRefreshPendingRef.current = true
+      return
+    }
+    billingActivityRequestRef.current = true
+    setBillingActivityStatus('loading')
+    setBillingActivityError('')
     try {
       if (!window.overheadBackend?.getRemoteBillingActivity) throw new Error('The secure billing activity service is not available in this build yet.')
       const result = await window.overheadBackend.getRemoteBillingActivity()
-      setBillingActivity(result.events || [])
+      setBillingActivity(Array.isArray(result?.events) ? result.events : [])
+      setBillingActivityStatus('loaded')
     } catch (error) {
-      setBillingError(displayError(error, 'Billing activity could not be refreshed.'))
+      setBillingActivityStatus('error')
+      setBillingActivityError(displayError(error, 'Billing activity could not be refreshed.'))
+    } finally {
+      billingActivityRequestRef.current = false
+      if (billingActivityRefreshPendingRef.current) {
+        billingActivityRefreshPendingRef.current = false
+        setBillingActivityStatus('idle')
+      }
     }
-  }
+  }, [])
+
+  useEffect(() => {
+    if (moduleView === 'subscription' && billingActivityStatus === 'idle') void refreshBillingActivity()
+  }, [moduleView, billingActivityStatus, refreshBillingActivity])
 
   async function cancelWithUnusedTimeRefund() {
     if (!window.confirm('Cancel the subscription now? OverHead will calculate unused paid time and refund that amount to the original payment method. Access will end immediately.')) return
-    setBillingError('')
-    setBillingBusy(true)
+    if (!beginBillingAction()) return
     try {
       if (!window.overheadBackend?.cancelSubscriptionWithUnusedTimeRefund) throw new Error('The secure cancellation service is not available in this build yet.')
       const result = await window.overheadBackend.cancelSubscriptionWithUnusedTimeRefund()
@@ -156,33 +192,46 @@ export default function BillingModule({ backendState, draftSession, session, ref
       await refreshBackend()
       window.overheadBackend?.notifyLicenseUpdated?.()
       postNotice('Subscription canceled. ' + refundSummary)
+      await refreshBillingActivity()
     } catch (error) {
       setBillingError(displayError(error, 'The subscription could not be canceled and refunded.'))
     } finally {
-      setBillingBusy(false)
+      finishBillingAction()
     }
   }
 
   const checkoutComplete = useCallback(async () => {
     setCheckout(null)
-    await window.overheadBackend?.getRemoteEntitlements?.()
-    await refreshBackend()
-    window.overheadBackend?.notifyLicenseUpdated?.()
-    postNotice('Payment submitted. Your plan will update after Stripe confirms it.')
-  }, [postNotice, refreshBackend])
+    let syncError = ''
+    let verificationStatus = ''
+    try {
+      const remote = await window.overheadBackend?.getRemoteEntitlements?.()
+      verificationStatus = remote?.verification?.status || ''
+      await refreshBackend()
+      window.overheadBackend?.notifyLicenseUpdated?.()
+    } catch (error) {
+      syncError = displayError(error, 'The license refresh could not be completed.')
+    }
+    await refreshBillingActivity()
+    if (syncError) setBillingError(`Checkout completed. The license refresh needs another attempt: ${syncError}`)
+    postNotice(verificationStatus === 'demo'
+      ? 'Payment submitted. OverHead remains in Demo Mode for this session. Restart and sign in again after Billing confirms your license.'
+      : 'Payment submitted. Your plan will update after Stripe confirms it.')
+  }, [postNotice, refreshBackend, refreshBillingActivity])
 
   return <div className="oh-billing-workspace">
     <nav className="oh-billing-module-tabs" role="tablist" aria-label="Billing module">
-      {[['subscription', 'Subscription'], ['payments', 'Payments'], ['licenses', 'Licenses']].map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={moduleView === id} className={moduleView === id ? 'active' : ''} onClick={() => setModuleView(id)}>{label}</button>)}
+      {[['subscription', 'Plans & Subscription'], ['payments', 'Payments'], ['licenses', 'Licenses']].map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={moduleView === id} className={moduleView === id ? 'active' : ''} onClick={() => setModuleView(id)}>{label}</button>)}
     </nav>
     {moduleView === 'subscription' && <section className="panel page-panel oh-billing" aria-label="OverHead Billing">
     <header className="oh-billing-header">
       <div className="oh-billing-brand"><span className="oh-billing-mark"><CreditCard size={21} /></span><div><span className="oh-billing-kicker">OVERHEAD WORKSPACE</span><h2>OverHead Billing</h2><p>Plans, payment details, and workspace access in one place.</p></div></div>
-      <div className="oh-billing-header-actions"><div className="oh-billing-status"><span className="oh-status-icon"><ShieldCheck size={17} /></span><div><small>ACTIVE PLAN</small><strong>{currentPlan.name} <span>{currentPlan.level}</span></strong></div></div></div>
+      <div className="oh-billing-header-actions"><div className="oh-billing-status"><span className="oh-status-icon"><ShieldCheck size={17} /></span><div><small>{verifiedPlan ? 'VERIFIED PLAN' : 'LICENSE STATUS'}</small><strong>{currentPlan ? <>{currentPlan.name} <span>{currentPlan.level}</span></> : demoMode ? 'Demo Mode' : 'Checking with Billing'}</strong></div></div></div>
     </header>
 
     {billingError && <div className="oh-billing-alert" role="alert">{billingError}</div>}
     {billingNotice && <div className="oh-billing-notice" role="status">{billingNotice}</div>}
+    {demoMode && <div className="billing-protection-note" role="status"><strong>OverHead is in Demo Mode</strong><span>{backendState?.entitlements?.verification?.reason || 'Billing has not supplied an active verified license.'} Once Billing confirms the plan, restart OverHead and sign in again to check the license.</span>{window.overheadDesktop?.powerCycle && <button className="primary-action" type="button" onClick={() => window.overheadDesktop.powerCycle()}>Power cycle to retry</button>}</div>}
 
     <section className="oh-billing-block">
       <div className="oh-billing-section-title"><div><span>01 / YOUR PLAN</span><h3>Choose the right fit</h3><p>Your selection takes effect after checkout confirms.</p></div><span className="oh-billing-secure"><LockKeyhole size={14} /> Protected checkout</span></div>
@@ -236,9 +285,12 @@ export default function BillingModule({ backendState, draftSession, session, ref
     </div>
 
     <section className="oh-billing-activity">
-      <div className="oh-billing-section-title"><div><span>ACCOUNT / ACTIVITY</span><h3>Subscription history</h3><p>Review billing changes and create a receipt.</p></div><button className="oh-refresh-button" type="button" onClick={refreshBillingActivity} disabled={billingBusy} aria-label="Refresh billing activity"><RefreshCw size={16} /> Refresh</button></div>
-      <div className="oh-activity-actions"><button className="oh-button-secondary" type="button" disabled={billingBusy} onClick={createReceipt}>Create subscription receipt</button><button className="oh-button-danger" type="button" disabled={billingBusy || !backendState?.entitlements?.subscription?.external_subscription_id} onClick={cancelWithUnusedTimeRefund}>Cancel plan &amp; refund eligible unused time</button></div>
-      {billingActivity.length ? <div className="oh-activity-list">{billingActivity.map(([title, at, detail], index) => <div className="oh-activity-row" key={title + '-' + at + '-' + index}><span className="oh-activity-dot" /><div><strong>{title}</strong><small>{detail || 'Workspace billing updated'}</small></div><time>{at ? new Date(at).toLocaleString() : ''}</time></div>)}</div> : <p className="oh-activity-empty">No billing activity loaded. Select Refresh to check the account ledger.</p>}
+      <div className="oh-billing-section-title"><div><span>ACCOUNT / ACTIVITY</span><h3>Subscription history</h3><p>Review billing changes and create a receipt.</p></div><button className="oh-refresh-button" type="button" onClick={refreshBillingActivity} disabled={billingActivityStatus === 'loading'} aria-label="Refresh billing activity"><RefreshCw size={16} />{billingActivityStatus === 'loading' ? 'Refreshing…' : 'Refresh'}</button></div>
+      <div className="oh-activity-actions"><button className="oh-button-secondary" type="button" disabled={billingBusy || !backendState?.entitlements?.subscription} onClick={createReceipt}>Create subscription receipt</button><button className="oh-button-danger" type="button" disabled={billingBusy || !backendState?.entitlements?.subscription?.external_subscription_id} onClick={cancelWithUnusedTimeRefund}>Cancel plan &amp; refund eligible unused time</button></div>
+      {billingActivityError && <div className="oh-billing-alert" role="alert">{billingActivityError}</div>}
+      {billingActivityStatus === 'loading' && <p className="oh-activity-empty" role="status">Loading billing activity…</p>}
+      {billingActivityStatus === 'loaded' && recentBillingActivity.length > 0 && <div className="oh-activity-list">{recentBillingActivity.map(([title, at, detail], index) => <div className="oh-activity-row" key={title + '-' + at + '-' + index}><span className="oh-activity-dot" /><div><strong>{title}</strong><small>{detail || 'Workspace billing updated'}</small></div><time>{at ? new Date(at).toLocaleString() : ''}</time></div>)}</div>}
+      {billingActivityStatus === 'loaded' && recentBillingActivity.length === 0 && <p className="oh-activity-empty">No subscription activity has been recorded for this workspace yet.</p>}
       <p className="oh-billing-disclaimer">Free trial access lasts 90 days and does not require a card. Paid cancellation ends access immediately; the secure billing service calculates any eligible unused-time refund. Trial periods have no payment to refund.</p>
     </section>
 
@@ -255,6 +307,7 @@ function BillingField({ label, value, onChange, placeholder, type = 'text' }) {
 
 function BillingPaymentsModule({ backendState, refreshBackend, setOperationNotice }) {
   const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const connector = backendState?.stripeConnector || {}
@@ -262,14 +315,20 @@ function BillingPaymentsModule({ backendState, refreshBackend, setOperationNotic
   const [importDraft, setImportDraft] = useState({ accountId: '', businessName: '', managerEmail: '', purchasedTier: 'silver', paymentStatus: 'paid', externalCustomerId: '', externalSubscriptionId: '', customerCount: 0, subscriptionCount: 0, invoiceCount: 0, paymentCount: 0 })
   const update = (setter, key, value) => setter((current) => ({ ...current, [key]: value }))
   async function run(action) {
-    if (busy) return
+    if (busyRef.current) return
+    busyRef.current = true
     setBusy(true); setError(''); setNotice('')
     try {
       const message = await action()
       if (message) { setNotice(message); setOperationNotice(message) }
     }
     catch (reason) { setError(displayError(reason, 'The billing operation could not be completed.')) }
-    finally { setBusy(false); await refreshBackend() }
+    finally {
+      busyRef.current = false
+      setBusy(false)
+      try { await refreshBackend() }
+      catch (reason) { setError((current) => current || displayError(reason, 'The billing action completed, but its local summary could not be refreshed.')) }
+    }
   }
   async function syncBilling() {
     const result = await window.overheadBackend.syncStripeBilling()
@@ -329,10 +388,15 @@ function BillingLicensesModule({ backendState, refreshBackend, setOperationNotic
   const [employee, setEmployee] = useState({ employeeName: '', email: '', jobTitle: '', accessLevel: 'Support', expiresAt: '' })
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+  const busyRef = useRef(false)
   async function run(action, success) {
-    setError(''); setNotice('')
+    if (busyRef.current) return
+    busyRef.current = true
+    setBusy(true); setError(''); setNotice('')
     try { await action(); await refreshBackend(); window.overheadBackend?.notifyLicenseUpdated?.(); setNotice(success); setOperationNotice(success) }
     catch (reason) { setError(displayError(reason, 'The license update could not be completed.')) }
+    finally { busyRef.current = false; setBusy(false) }
   }
   const canManage = session?.role === 'Owner'
   return <section className="panel page-panel">
@@ -341,15 +405,15 @@ function BillingLicensesModule({ backendState, refreshBackend, setOperationNotic
     {error && <p className="form-error" role="alert">{error}</p>}
     {notice && <p className="form-success" role="status">{notice}</p>}
     <div className="settings-layout"><div className="feature-list"><div className="support-item"><strong>Workspace user licenses</strong><span>{(backendState?.licenses || []).length} issued</span></div>
-      {(backendState?.licenses || []).map((license) => <div className="support-item" key={license.id}><strong>{license.holder_name || license.email}</strong><span>{license.status} · {license.tier} license</span><p>License: {license.license_number}<br />Subscription: {license.subscription_number}</p><small>{license.email} · renewed {license.renewed_at ? new Date(license.renewed_at).toLocaleDateString() : 'not yet'}</small>{canManage && <button className="mini-button" type="button" onClick={() => run(() => window.overheadBackend.refreshUserLicense({ email: license.email }), `License refreshed for ${license.email}.`)}>Refresh license</button>}</div>)}
+      {(backendState?.licenses || []).map((license) => <div className="support-item" key={license.id}><strong>{license.holder_name || license.email}</strong><span>{license.status} · {license.tier} license</span><p>License: {license.license_number}<br />Subscription: {license.subscription_number}</p><small>{license.email} · renewed {license.renewed_at ? new Date(license.renewed_at).toLocaleDateString() : 'not yet'}</small>{canManage && <button className="mini-button" type="button" disabled={busy} onClick={() => run(() => window.overheadBackend.refreshUserLicense({ email: license.email }), `License refreshed for ${license.email}.`)}>Refresh license</button>}</div>)}
     </div><div className="profile-form"><div className="backend-health"><strong>OverHead employee licenses</strong><span>These licenses are separate from customer workspace access. Only an OverHead owner can issue or suspend them.</span></div>
       {canManage && <><BillingAdminField label="Employee name" value={employee.employeeName} onChange={(value) => setEmployee((current) => ({ ...current, employeeName: value }))} />
         <BillingAdminField label="Employee email" value={employee.email} onChange={(value) => setEmployee((current) => ({ ...current, email: value }))} placeholder="employee@overhead.com" />
         <BillingAdminField label="Job title" value={employee.jobTitle} onChange={(value) => setEmployee((current) => ({ ...current, jobTitle: value }))} placeholder="Support specialist" />
         <label>Access level<select value={employee.accessLevel} onChange={(event) => setEmployee((current) => ({ ...current, accessLevel: event.target.value }))}><option>Support</option><option>Operations</option><option>Management</option><option>Administrator</option></select></label>
         <label>Expiration date (optional)<input type="date" value={employee.expiresAt} onChange={(event) => setEmployee((current) => ({ ...current, expiresAt: event.target.value }))} /></label>
-        <button className="primary-action" type="button" onClick={() => run(async () => { await window.overheadBackend.createEmployeeLicense(employee); setEmployee({ employeeName: '', email: '', jobTitle: '', accessLevel: 'Support', expiresAt: '' }) }, `Employee license issued to ${employee.email}.`)}>Issue employee license</button></>}
-      <div className="approval-list license-list">{(backendState?.employeeLicenses || []).map((license) => <article key={license.id}><div><strong>{license.employee_name} · {license.status}</strong><span>{license.job_title} · {license.access_level}</span><small>Employee: {license.employee_number}<br />License: {license.employee_license_number}</small></div>{canManage && <div className="button-row"><button className="mini-button" type="button" onClick={() => run(() => window.overheadBackend.updateEmployeeLicense({ employeeLicenseId: license.id, status: license.status === 'Active' ? 'Suspended' : 'Active' }), `Employee license marked ${license.status === 'Active' ? 'suspended' : 'active'}.`)}>{license.status === 'Active' ? 'Suspend' : 'Restore'}</button></div>}</article>)}</div>
+        <button className="primary-action" type="button" disabled={busy || !employee.employeeName.trim() || !employee.email.trim()} onClick={() => run(async () => { await window.overheadBackend.createEmployeeLicense(employee); setEmployee({ employeeName: '', email: '', jobTitle: '', accessLevel: 'Support', expiresAt: '' }) }, `Employee license issued to ${employee.email}.`)}>Issue employee license</button></>}
+      <div className="approval-list license-list">{(backendState?.employeeLicenses || []).map((license) => <article key={license.id}><div><strong>{license.employee_name} · {license.status}</strong><span>{license.job_title} · {license.access_level}</span><small>Employee: {license.employee_number}<br />License: {license.employee_license_number}</small></div>{canManage && <div className="button-row"><button className="mini-button" type="button" disabled={busy} onClick={() => run(() => window.overheadBackend.updateEmployeeLicense({ employeeLicenseId: license.id, status: license.status === 'Active' ? 'Suspended' : 'Active' }), `Employee license marked ${license.status === 'Active' ? 'suspended' : 'active'}.`)}>{license.status === 'Active' ? 'Suspend' : 'Restore'}</button></div>}</article>)}</div>
     </div></div>
   </section>
 }

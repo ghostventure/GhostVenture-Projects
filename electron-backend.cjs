@@ -405,6 +405,7 @@ let schedulerStarted = false
 let secureStore = null
 let requireEncryptedStorage = false
 let activeSession = null
+let startupLicenseVerification = { status: 'unverified', reason: 'No verified license was loaded for this session.', remote: null }
 let cylinderHeartbeatTimer = null
 let persistenceBatchDepth = 0
 let persistencePending = false
@@ -490,6 +491,7 @@ async function cancelSubscriptionWithUnusedTimeRefund() {
 async function getRemoteEntitlements() {
   requireSession('shared billing sync')
   if (activeSession.role === 'Customer' || isCylinderDeployment()) throw new Error('Standard desktop billing sync is available to staff in a standard workspace.')
+  if (startupLicenseVerification.status === 'demo') return startupLicenseVerification.remote || { entitlement: {}, license: null, verification: { status: 'demo', reason: startupLicenseVerification.reason, tier: '', planName: '' } }
   if (!activeSession.firebaseIdToken || !activeSession.firebaseUid) throw new Error('Sign in with your shared OverHead account to synchronize billing.')
   const sessionId = activeSession.id
   const workspaceId = activeWorkspaceId()
@@ -507,11 +509,30 @@ async function getRemoteEntitlements() {
   if (activeSession?.id !== sessionId) throw new Error('The account changed during billing sync. Retry from the current account.')
   const remote = { entitlement: sharedEntitlement || {}, license }
   const entitlement = remote.entitlement || {}
-  if (!['silver', 'gold', 'black'].includes(entitlement.tier)) {
-    const existing = state.subscriptions.find((item) => item.manager_email === activeSession.email)
+  const entitlementStatus = String(entitlement.status || '').toLowerCase()
+  const licenseStatus = String(license?.status || '').toLowerCase()
+  const tier = String(entitlement.tier || '').toLowerCase()
+  const identityMatches = Boolean(license && license.workspace_id === workspaceId && license.user_uid === activeSession.firebaseUid && String(license.tier || '').toLowerCase() === tier)
+  const trialValid = entitlementStatus === 'trialing' && licenseStatus === 'trial' && Number.isFinite(Date.parse(entitlement.trial_ends_at)) && Date.parse(entitlement.trial_ends_at) > Date.now()
+  const paidValid = entitlementStatus === 'active' && licenseStatus === 'active'
+  const verified = ['silver', 'gold', 'black'].includes(tier) && identityMatches && (paidValid || trialValid)
+  const verificationReason = verified ? '' : !license ? 'No active license was supplied by Billing.' : !identityMatches ? 'The supplied license does not match this account, workspace, or plan.' : entitlementStatus === 'past_due' ? 'The workspace billing account is past due.' : licenseStatus === 'suspended' ? 'The supplied license is suspended.' : 'No active, verified plan license was found.'
+  remote.verification = { status: verified ? 'active' : 'demo', reason: verificationReason, tier: verified ? tier : '', planName: verified ? planDefinitions[tier]?.name || tier : '' }
+  startupLicenseVerification = { status: verified ? 'active' : 'demo', reason: verificationReason, remote }
+  activeSession.licenseVerification = remote.verification
+  stripeSync = {
+    sessionId,
+    status: verified ? 'Synced' : 'Needs attention',
+    last_synced_at: now(),
+    message: verified ? 'Billing supplied an active workspace license for this account.' : verificationReason,
+  }
+  if (!verified) {
+    const user = state.userProfiles.find((item) => item.email === activeSession.email)
+    const managerEmail = user?.manager_email || activeSession.email
+    const existing = state.subscriptions.find((item) => item.manager_email === managerEmail || item.manager_email === activeSession.email)
     if (existing) { existing.payment_status = 'canceled'; syncEntitlements(existing); syncUserLicenses(activeSession.email); persist() }
   }
-  if (['silver', 'gold', 'black'].includes(entitlement.tier)) {
+  if (verified) {
     const paymentStatus = paymentStatusFor(entitlement)
     applySubscription({
       managerEmail: activeSession.email,
@@ -529,9 +550,17 @@ async function getRemoteEntitlements() {
     if (user && local) {
       local.license_number = remote.license.license_number || local.license_number
       local.tier = remote.license.tier || local.tier
-      local.status = paymentStatusFor(entitlement) === 'canceled' ? 'Suspended' : remote.license.status || local.status
+      local.status = verified ? remote.license.status || local.status : 'Unverified'
       local.updated_at = now()
       user.license_number = local.license_number
+      state.savedFormMemory.license = { number: local.license_number, tier: local.tier, status: local.status }
+      persist()
+    }
+  } else if (!verified) {
+    const local = state.licenses.find((item) => item.email === activeSession.email)
+    if (local) {
+      local.status = 'Unverified'
+      local.updated_at = now()
       state.savedFormMemory.license = { number: local.license_number, tier: local.tier, status: local.status }
       persist()
     }
@@ -546,7 +575,15 @@ async function syncStripeBilling() {
   stripeSyncPending = (async () => {
     try {
       const remote = await getRemoteEntitlements()
-      stripeSync = { sessionId, status: 'Synced', last_synced_at: now(), message: remote.entitlement.tier ? 'Shared plan and license refreshed from the same records used by the website.' : 'No shared billing record exists yet. No paid plan was activated.', tier: remote.entitlement.tier || '', billing_status: remote.entitlement.status || 'No shared plan' }
+      const verified = remote.verification?.status === 'active'
+      stripeSync = {
+        sessionId,
+        status: verified ? 'Synced' : 'Needs attention',
+        last_synced_at: now(),
+        message: verified ? 'Billing supplied an active workspace license for this account.' : startupLicenseVerification.reason || remote.verification?.reason || 'No active verified license was supplied by Billing.',
+        tier: verified ? remote.entitlement.tier || '' : '',
+        billing_status: remote.entitlement.status || 'No verified plan',
+      }
     } catch (error) {
       if (activeSession?.id === sessionId) stripeSync = { ...stripeSync, sessionId, status: 'Needs attention', message: error.name === 'TimeoutError' ? 'Billing sync timed out. Check your connection and retry.' : error.message }
       throw error
@@ -1291,6 +1328,7 @@ function startScheduler() {
   cron.schedule('*/5 * * * *', () => {
     try {
       if (!activeSession) return
+      if (!isCylinderDeployment() && startupLicenseVerification.status !== 'active') return
       processDueJobs()
       if (activeSession.firebaseIdToken && activeSession.role !== 'Customer' && !isCylinderDeployment()) syncStripeBilling().catch(() => {})
       if (state.appToggles.autoSyncCustomers && activeSession.firebaseIdToken && activeSession.role !== 'Customer') {
@@ -1611,6 +1649,15 @@ function startSession(user, sharedIdentity = {}) {
     firebaseIdToken: sharedIdentity.firebaseIdToken || '', firebaseRefreshToken: sharedIdentity.firebaseRefreshToken || '', firebaseUid: sharedIdentity.firebaseUid || user.firebase_uid || '',
     cylinderAccess: sharedIdentity.cylinderAccess || null,
   }
+  if (isCylinderDeployment()) {
+    const allowed = Boolean(sharedIdentity.cylinderAccess?.allowed)
+    startupLicenseVerification = { status: allowed ? 'active' : 'demo', reason: allowed ? '' : sharedIdentity.cylinderAccess?.reason || 'Cylinder access is not active.', remote: null }
+  } else if (startupLicenseVerification.status !== 'demo') {
+    startupLicenseVerification = sharedIdentity.firebaseIdToken
+      ? { status: 'unverified', reason: 'Checking the active license with Billing.', remote: null }
+      : { status: 'demo', reason: 'No verified shared Billing license is available for this local session.', remote: null }
+  }
+  activeSession.licenseVerification = { status: startupLicenseVerification.status, reason: startupLicenseVerification.reason, tier: '', planName: '' }
   if (cylinderHeartbeatTimer) clearInterval(cylinderHeartbeatTimer)
   if (isCylinderDeployment() && activeSession.firebaseIdToken && activeSession.cylinderAccess) {
     const sessionId = activeSession.id
@@ -1646,28 +1693,14 @@ function startSession(user, sharedIdentity = {}) {
     role: user.role,
     acceptedTerms: Boolean(user.terms_accepted_at),
     sessionId: session.id,
+    licenseVerification: activeSession.licenseVerification,
   }
 }
 
 function resumeRememberedSession() {
-  if (isCylinderDeployment()) return null
-  const openSession = state.sessions.find((item) => item.lock_state === 'unlocked' && !item.ended_at)
-  if (!openSession) return null
-  const user = state.userProfiles.find((item) => item.id === openSession.user_profile_id && item.status === 'Active')
-  if (!user) return null
-
-  openSession.last_seen_at = now()
-  activeSession = { id: openSession.id, email: user.email, role: user.role }
-  persist()
-  return {
-    signedIn: true,
-    ownerName: user.owner_name,
-    businessName: user.business_name,
-    email: user.email,
-    role: user.role,
-    acceptedTerms: Boolean(user.terms_accepted_at),
-    sessionId: openSession.id,
-  }
+  // Re-authentication is required after restart so standard Desktop can obtain
+  // fresh Firebase credentials before making its one startup license check.
+  return null
 }
 
 function ensureManagerProfile(user) {
@@ -1768,8 +1801,12 @@ function currentPlan() {
 }
 
 function requireFeature(feature) {
+  if (!isCylinderDeployment() && startupLicenseVerification.status !== 'active') {
+    recordFraudSignal('license_verification_required', 'Low', { feature, verificationStatus: startupLicenseVerification.status })
+    throw new Error('Demo Mode is read-only until Billing supplies an active verified license. Obtain a license in Billing, then restart OverHead to retry verification.')
+  }
   const plan = currentPlan()
-  if (!plan.features.includes(feature)) {
+  if (!plan?.features.includes(feature)) {
     recordFraudSignal('plan_feature_denied', 'Medium', { feature, plan: plan.name })
     throw new Error(`${feature} requires a higher plan than ${plan.name}.`)
   }
@@ -1990,6 +2027,11 @@ function deleteFeatureRecord(payload = {}) {
 
 function requireSession(action = 'workspace access') {
   if (!activeSession) throw new Error(`Sign in is required for ${action}.`)
+  const demoAllowedActions = new Set(['billing', 'billing profile management', 'user license management', 'OverHead employee license viewing', 'OverHead employee license creation', 'OverHead employee license management', 'shared billing sync', 'Stripe billing sync', 'Stripe connection status', 'session lock'])
+  const readOnlyAction = /(?:viewing|data access|reporting|\blist\b|search|preview|verification|inventory|validation|bootstrap)$/i.test(action)
+  if (!isCylinderDeployment() && startupLicenseVerification.status !== 'active' && !demoAllowedActions.has(action) && !readOnlyAction) {
+    throw new Error('Demo Mode is read-only until Billing supplies an active verified license. Obtain a license in Billing, then restart OverHead to retry verification.')
+  }
   if (isCylinderDeployment() && activeSession.firebaseUid) {
     const access = activeSession.cylinderAccess
     if (!access?.allowed || Date.now() > Number(access.expiresAt || 0)) {
@@ -3123,6 +3165,7 @@ async function syncCustomersWithWorkspace() {
 }
 async function performCustomerSync() {
   requireSession('customer synchronization')
+  if (!isCylinderDeployment() && startupLicenseVerification.status !== 'active') throw new Error('Demo Mode cannot synchronize workspace customers. Restart OverHead and sign in again to retry license verification.')
   if (activeSession.role === 'Customer') throw new Error('Customer accounts cannot synchronize the workspace customer register.')
   if (!activeSession.firebaseIdToken || !activeSession.firebaseUid) {
     state.customerSync = { status: 'Waiting for shared sign-in', last_synced_at: state.customerSync?.last_synced_at || '', message: 'Sign in with the shared workspace account to synchronize customer records.' }
@@ -3220,9 +3263,30 @@ async function reserveLegacyDesktopSeats() {
 }
 
 async function synchronizeCustomersAfterSignIn(session) {
+  let licenseVerification = { status: 'demo', reason: startupLicenseVerification.reason, tier: '', planName: '' }
+  if (activeSession.role !== 'Customer' && !isCylinderDeployment()) {
+    try {
+      const remote = await getRemoteEntitlements()
+      licenseVerification = remote.verification || licenseVerification
+    } catch (error) {
+      startupLicenseVerification = { status: 'demo', reason: `Billing could not verify a license at startup: ${error.message || 'connection unavailable'}`, remote: null }
+      activeSession.licenseVerification = { status: 'demo', reason: startupLicenseVerification.reason, tier: '', planName: '' }
+      licenseVerification = activeSession.licenseVerification
+    }
+  } else if (activeSession.role === 'Customer' && !isCylinderDeployment()) {
+    startupLicenseVerification = { status: 'demo', reason: 'This account does not have an active OverHead workspace license.', remote: null }
+    activeSession.licenseVerification = { status: 'demo', reason: startupLicenseVerification.reason, tier: '', planName: '' }
+    licenseVerification = activeSession.licenseVerification
+  } else if (isCylinderDeployment()) {
+    const allowed = Boolean(activeSession.cylinderAccess?.allowed)
+    licenseVerification = { status: allowed ? 'active' : 'demo', reason: allowed ? '' : activeSession.cylinderAccess?.reason || 'Cylinder access is not active.', tier: allowed ? 'cylinder' : '', planName: allowed ? 'Cylinder' : '' }
+    startupLicenseVerification = { status: allowed ? 'active' : 'demo', reason: licenseVerification.reason, remote: null }
+    activeSession.licenseVerification = licenseVerification
+  }
+  session = { ...session, licenseVerification }
+  if (licenseVerification.status !== 'active') return { ...session, seatMigration: { migrated: 0, pending: [] }, customerSync: state.customerSync }
   const seatMigration = await reserveLegacyDesktopSeats().catch((error) => ({ migrated: 0, pending: [{ reason: error.message || 'Existing staff seats could not be synchronized.' }] }))
   session = { ...session, seatMigration }
-  if (activeSession.role !== 'Customer' && !isCylinderDeployment()) await syncStripeBilling().catch(() => {})
   if (activeSession.role === 'Customer' || !state.appToggles.autoSyncCustomers) return { ...session, customerSync: state.customerSync }
   try {
     return { ...session, customerSync: await syncCustomersWithWorkspace() }
@@ -4092,10 +4156,12 @@ function syncEntitlements(subscription) {
 
 function getEntitlementState() {
   requireSession('entitlement viewing')
-  const subscription = currentSubscription()
-  const plan = currentPlan()
+  const verified = isCylinderDeployment() ? Boolean(activeSession.cylinderAccess?.allowed) : startupLicenseVerification.status === 'active'
+  const subscription = verified && !isCylinderDeployment() ? currentSubscription() : null
+  const plan = verified && !isCylinderDeployment() ? currentPlan() : null
   return {
-    activeTier: subscription?.tier || 'silver',
+    verification: activeSession.licenseVerification || { status: 'demo', reason: startupLicenseVerification.reason },
+    activeTier: verified ? (isCylinderDeployment() ? 'cylinder' : subscription?.tier || '') : '',
     activePlan: plan,
     subscription,
     allSubscriptions: [...state.subscriptions],
@@ -4591,7 +4657,8 @@ function getHealth() {
     squareImportCount: state.squareImports.length,
     paymentRecordCount: state.paymentRecords.length,
     billingProfileCount: state.billingProfiles.length,
-    activeTier: currentSubscription()?.tier || 'silver',
+    activeTier: isCylinderDeployment() ? (activeSession.cylinderAccess?.allowed ? 'cylinder' : '') : startupLicenseVerification.status === 'active' ? currentSubscription()?.tier || '' : '',
+    licenseVerification: activeSession.licenseVerification || { status: startupLicenseVerification.status, reason: startupLicenseVerification.reason },
     deploymentMode: isCylinderDeployment() ? 'cylinder' : 'desktop',
     deviceName: os.hostname(),
   }

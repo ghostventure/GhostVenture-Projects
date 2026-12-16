@@ -10,6 +10,7 @@ This index separates current operating instructions from dated release and deplo
 - [`windows-release-signing.md`](windows-release-signing.md) — distinction between a local unsigned build and a publisher-trusted release.
 - [`installation-manager.md`](installation-manager.md) — Manager behavior and packaging boundaries.
 - [`automatic-updates.md`](automatic-updates.md) — updater design and product-specific feeds.
+- [`billing-license-verification-2026-12-15.md`](billing-license-verification-2026-12-15.md) - current Desktop startup verification, Demo Mode, and local package evidence.
 - [`shared-identity-and-entitlements.md`](shared-identity-and-entitlements.md) and [`authentication-workflow.md`](authentication-workflow.md) — identity and entitlement design; their production observations are dated audits.
 
 ## Technical guides and design records

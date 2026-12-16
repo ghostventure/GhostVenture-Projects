@@ -16,11 +16,12 @@ Firebase Authentication is the identity source. The Firebase UID links the user 
 
 The workspace plan is shared; its member licenses are keyed by Firebase UID so access can be shown for each person. Workspace roles and Cylinder Ranks have separate authority. A Cylinder Rank does not change the member's standard OverHead role or Desktop plan.
 
-## How clients refresh
+## How clients refresh and verify
 
 - The signed-in website reads the profile and listens to the workspace billing document and permitted license records through Firestore snapshots. Changes appear in the browser as Firestore sends them.
-- Desktop reads the profile from the shared Firestore project and reads the same workspace billing document and its member-license document after shared sign-in. Signed-in standard staff sessions also refresh plan and license data every five minutes; the Payments view can request a manual sync. Desktop keeps an installation-local cache for offline use, so a device without a successful refresh can temporarily display its last-known state.
-- Cylinder Server and Client authenticate against the same Firebase project and profile. Cylinder membership, Rank, departments, devices, and app policy are checked through the `cylinderApi` and refreshed by its heartbeat. Cylinder authorization is distinct from Desktop paid-plan licensing.
+- Desktop reads the profile from the shared Firestore project, then performs an initial license check after shared sign-in. It requires an allowed tier, an active paid or unexpired trial status, and a member-license record whose workspace, Firebase UID, tier, and status match that entitlement. A local cached plan or license number cannot satisfy this check. After a successful check, the existing five-minute billing sync can apply later entitlement changes. Cylinder Server and Client use their separate Cylinder authorization path.
+- If the billing or license record is missing, mismatched, expired, suspended, or unreachable, Desktop enters Demo Mode for the rest of that process. It keeps read-only views and Billing available, blocks workspace changes, and skips seat reservation and customer sync. It does not retry the license check on a timer. After a plan is activated or connectivity returns, restart OverHead and sign in with the shared account to retry. A local-only sign-in has no shared Firebase license to verify and also enters Demo Mode.
+- The License and Plans page shows the verified plan and included features only after a successful check. In Demo Mode it does not present locally cached tier or feature data as active. Billing updates do not unlock the current Demo Mode session; the next process start and shared sign-in perform the next check.
 - Business records and customer files that the application identifies as local remain on the device. Shared identity and licensing do not imply that all operational data is centrally synchronized.
 
 ## Live Firebase status

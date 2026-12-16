@@ -69,7 +69,7 @@ const UXPreferencesPanel = lazy(() => import('./features/UXBatchC.jsx').then((mo
 const UserExperienceSuite = lazy(() => import('./features/UserExperienceSuite.jsx'))
 const WorkPlanner = lazy(() => import('./features/WorkPlanner.jsx'))
 const OperationsQualityPanel = lazy(() => import('./features/OperationsQualityPanel.jsx'))
-import BillingModule from './BillingModule.jsx'
+import BillingModule, { planTiers } from './BillingModule.jsx'
 import './App.css'
 
 const navSections = [
@@ -104,7 +104,7 @@ const navSections = [
   { id: 'tools', label: 'Tools', detail: 'PDFs, exports, utilities', icon: BriefcaseBusiness },
   { id: 'accounts', label: 'Accounts', detail: 'Users, roles, manager profiles', icon: UserRoundCog },
   { id: 'cylinder-admin', label: 'Cylinder Management', detail: 'Ranks, departments, devices and policies', icon: Server },
-  { id: 'licenses', label: 'License status', detail: 'Workspace access and license state', icon: BadgeCheck },
+  { id: 'licenses', label: 'License and Plans', detail: 'Workspace license and Billing module', icon: BadgeCheck },
   { id: 'square', label: 'Square', detail: 'Browser verify, import data', icon: PanelTopOpen },
   { id: 'security', label: 'Security', detail: 'Recovery, privacy, compliance', icon: ShieldCheck },
   { id: 'settings', label: 'Settings', detail: 'Themes, toggles, backup', icon: Settings2 },
@@ -417,11 +417,7 @@ function App() {
   useEffect(() => {
     if (!session.signedIn || billingWindowMode) return undefined
     const unsubscribe = window.overheadBackend?.onLicenseUpdated?.(refreshLicenseState)
-    const timer = window.setInterval(refreshLicenseState, 60_000)
-    return () => {
-      unsubscribe?.()
-      window.clearInterval(timer)
-    }
+    return () => unsubscribe?.()
   }, [session.signedIn, billingWindowMode, refreshLicenseState])
 
   async function signIn() {
@@ -654,6 +650,12 @@ function App() {
               <button className="icon-button" type="button" aria-label="Operations drawer" onClick={() => setOpsDrawerOpen((value) => !value)}><Bell size={18} /></button>
             </div>
           </header>
+
+          {backendState?.entitlements?.verification?.status === 'demo' && <section className="billing-protection-note" role="status" aria-label="Demo Mode">
+            <strong>Demo Mode · License not verified</strong>
+            <span>{backendState.entitlements.verification.reason || 'Billing did not supply an active verified license.'} Workspace changes are disabled. After activating a plan in Billing, restart OverHead and sign in with your shared account to check again.</span>
+            <button className="primary-action" type="button" onClick={powerCycle}>Power cycle to retry</button>
+          </section>}
 
 
           <Suspense fallback={<div className="workspace-loading" role="status">Loading workspace tools…</div>}><UserExperienceSuite
@@ -917,7 +919,7 @@ function OperationsDrawer({ backendState, integrity, operationNotice, onClose, s
       <div className="drawer-stack">
         <button type="button" onClick={() => jump('licenses')}>
           <BadgeCheck size={17} />
-          <span>License status</span>
+          <span>License and Plans</span>
         </button>
         <button type="button" onClick={() => jump('tools')}>
           <BriefcaseBusiness size={17} />
@@ -1603,7 +1605,7 @@ function sectionTitle(section) {
     support: 'Legal And Support',
     tools: 'Office Tools',
     accounts: 'User Accounts',
-    licenses: 'License status',
+    licenses: 'License and Plans',
     square: 'Square Connection',
     security: 'Security And Recovery',
     settings: 'Settings',
@@ -2459,7 +2461,7 @@ function AccountsSection({ backendState, session, refreshBackend, setOperationNo
                 <option>Support</option>
               </select>
             </label>
-            <small>Every Desktop plan includes one user. Additional seat price halves from the previous seat, rounded down to a whole dollar, with a $14.99 minimum: Silver $29 then $14.99; Gold $64, $32, $16 then $14.99; Black $149, $74, $37, $18 then $14.99. The monthly cap is $499. The first paid month is free at checkout and does not stack with the 90-day Gold trial. When signed in with a shared OverHead account, local staff seats are reserved centrally; offline-created local accounts are not centrally billed until connected.</small>
+            <small>Subscription tiers, seat pricing, checkout, and billing terms are managed in the dedicated Billing module. When signed in with a shared OverHead account, local staff seats are reserved centrally; offline-created local accounts are not centrally billed until connected.</small>
             <button className="ghost-button" type="button" onClick={createStaffAccount}>Create Staff Account</button>
           </div>
         </div>
@@ -2554,7 +2556,13 @@ function AccountsSection({ backendState, session, refreshBackend, setOperationNo
 
 function LicensesSection({ backendState, session, onRefreshLicense }) {
   const entitlement = backendState?.entitlements || {}
+  const verified = entitlement.verification?.status === 'active'
+  const demoMode = entitlement.verification?.status === 'demo'
   const license = (backendState?.licenses || []).find((item) => item.email === session?.email) || backendState?.licenses?.[0]
+  const tierId = verified ? String(entitlement.activeTier || license?.tier || '').toLowerCase() : ''
+  const catalogPlan = planTiers.find((plan) => plan.id === tierId)
+  const planName = verified ? entitlement.activePlan?.name || catalogPlan?.name || license?.tier || 'Plan not confirmed' : demoMode ? 'Demo Mode' : 'Verifying license'
+  const planLevel = entitlement.activePlan?.level || catalogPlan?.level
   const [refreshing, setRefreshing] = useState(false)
   const [refreshNotice, setRefreshNotice] = useState('')
   const [refreshError, setRefreshError] = useState('')
@@ -2571,21 +2579,31 @@ function LicensesSection({ backendState, session, onRefreshLicense }) {
     catch (error) { window.alert(userFacingError(error, 'The Billing module could not be opened.')) }
   }
   return <section className="panel page-panel">
-    <div className="section-head"><div><p className="eyebrow">License</p><h2>Workspace access</h2></div><BadgeCheck size={20} /></div>
+    <div className="section-head"><div><p className="eyebrow">Workspace</p><h2>License and Plans</h2></div><BadgeCheck size={20} /></div>
     <p className="section-copy">OverHead reads the workspace license issued by the separate Billing module and applies its access limits here. Subscription, payment, and license management live in Billing.</p>
     <div className="backend-health">
-      <strong>{license?.status || (entitlement.subscription?.payment_status === 'trial' ? 'Trial' : entitlement.subscription?.payment_status === 'paid' ? 'Active' : 'License not confirmed')}</strong>
-      <span>{license?.tier || entitlement.activeTier || 'Silver'} license</span>
-      <span>License number: {license?.license_number || 'Pending'}</span>
-      <span>Subscription reference: {license?.subscription_number || entitlement.subscription?.subscription_number || 'Pending'}</span>
+      <strong>{verified ? license?.status || (entitlement.subscription?.payment_status === 'trial' ? 'Trial' : 'Active') : demoMode ? 'Demo Mode · No verified license' : 'Checking with Billing'}</strong>
+      <span>Plan: {planName}{verified && planLevel ? ` · ${planLevel}` : ''}</span>
+      {verified && <><span>License number: {license?.license_number || 'Pending'}</span>
+      <span>Subscription reference: {license?.subscription_number || entitlement.subscription?.subscription_number || 'Pending'}</span></>}
       {entitlement.activePlan?.maxCustomers != null && <span>Customer limit: {entitlement.activePlan.maxCustomers}</span>}
       {entitlement.activePlan?.maxUsers != null && <span>User limit: {entitlement.activePlan.maxUsers}</span>}
+      {demoMode && <span>{entitlement.verification.reason || 'Billing did not supply an active verified license.'} Restart OverHead after activating a plan to retry.</span>}
+    </div>
+    <div className="plan-panel" aria-label="Included with current plan">
+      <strong>Included with {planName}</strong>
+      {verified && catalogPlan?.summary && <p className="section-copy">{catalogPlan.summary}</p>}
+      {verified && catalogPlan?.audience && <span className="section-copy">Designed for: {catalogPlan.audience}</span>}
+      {verified && catalogPlan?.features?.length
+        ? <ul>{catalogPlan.features.map((feature) => <li key={feature}>{feature}</li>)}</ul>
+        : <p className="section-copy">{demoMode ? 'Plan features appear here after Billing supplies a verified license.' : 'Waiting for Billing to confirm the plan and included features.'}</p>}
     </div>
     {refreshError && <p className="form-error" role="alert">{refreshError}</p>}
     {refreshNotice && <p className="form-success" role="status">{refreshNotice}</p>}
-    <button className="ghost-button" type="button" onClick={refreshLicense} disabled={refreshing}>{refreshing ? 'Refreshing license…' : 'Refresh license status'}</button>
+    {!demoMode && <button className="ghost-button" type="button" onClick={refreshLicense} disabled={refreshing}>{refreshing ? 'Refreshing license…' : 'Refresh license status'}</button>}
+    {demoMode && <button className="ghost-button" type="button" onClick={() => window.overheadDesktop?.powerCycle?.()}>Power cycle to retry verification</button>}
     {session?.role === 'Owner'
-      ? window.overheadBackend?.openBillingModule && <button className="primary-action" type="button" onClick={openBillingModule}>Change plan tier</button>
+      ? window.overheadBackend?.openBillingModule && <button className="primary-action" type="button" onClick={openBillingModule}>Open Billing module</button>
       : <p className="section-copy">Plan tier changes are managed by the workspace owner in the Billing module.</p>}
   </section>
 }
