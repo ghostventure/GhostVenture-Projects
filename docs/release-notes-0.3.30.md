@@ -1,6 +1,6 @@
 # OverHead Desktop 0.3.30
 
-**Local checkout and package notes — 2026-12-15.** These notes describe the source and local package built in this checkout. They do not certify a GitHub release, Firebase deployment, or installation on another computer.
+**Checkout, package, and Manager deployment notes — 2026-12-15.** These notes describe the source and local package built in this checkout, plus the Manager-only Firebase Hosting release. They do not certify a GitHub Desktop release, Billing deployment, or installation on another computer.
 
 ## Workspace navigation
 
@@ -24,6 +24,8 @@
 - The License and Plans page hides cached plan features unless the remote license is verified. Billing events do not unlock a Demo Mode process, and Demo Mode skips timed retries. The existing five-minute billing sync remains active for sessions that passed verification.
 - The dedicated Billing preload exposes billing and license-management APIs. The OverHead preload keeps license reads and the action to open Billing; its other APIs remain limited to workspace functionality.
 - The Install Manager can export a local diagnostics JSON with OS compatibility, installed product versions, Manager signature/trust status, and backup inventory counts. It excludes workspace records, customer files, credentials, full file paths, and log contents; no report upload occurs.
+- Published the standalone Manager to Firebase Hosting at `https://overhead-office.web.app/downloads/OverHead-Install-Manager.exe`; its live checksum routes match SHA-256 `EC44892DA313C0B42FC78A3AD7B236845B015AD734D544F860357E0CDA5284EC`. The executable is unsigned, and the download page discloses that status.
+- Fixed the Firebase Manager deployment script to locate the Manager in its versioned build directory.
 - The local Desktop package embeds this updated Manager companion; its SHA-256 matches the standalone portable Manager build.
 - This build does not prove that paid checkout, webhooks, or a production billing service are configured.
 - `npm run dist:win` builds the renderer, Install Manager companion, unpacked Desktop app, and Windows NSIS installer.
@@ -34,4 +36,4 @@
 - Unpacked app: `release/win-unpacked/`.
 - The local build log reports code signing was skipped. Treat these artifacts as unsigned local builds. The staged and installed unpacked trees match at 76 files. The app-data directory stayed at 27 files with no additions or removals; the encrypted store and its backup changed hashes during app startup/shutdown, while the other 25 file hashes matched the pre-update baseline.
 - `latest.yml` in the isolated staging directory is local-only. The retained top-level `release/SHA256SUMS.txt` is an older mixed-product manifest and does not validate this installer.
-- Source and documentation are pushed to the existing GitHub branch. No signed installer release, Firebase deployment, or public website update is included.
+- Source and documentation are pushed to the existing GitHub branch. The unsigned Manager is published to Firebase as described above. The Desktop installer remains local; no signed GitHub installer release or Billing/functions deployment was made.
