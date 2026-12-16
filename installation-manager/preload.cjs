@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('installManager', {
   openBackups: () => ipcRenderer.invoke('manager:open-backups'),
   openDataRoot: () => ipcRenderer.invoke('manager:open-data-root'),
   listBackups: () => ipcRenderer.invoke('manager:list-backups'),
+  exportDiagnostics: () => ipcRenderer.invoke('manager:export-diagnostics'),
   restore: (payload) => ipcRenderer.invoke('manager:restore', payload),
   onProgress: (callback) => {
     const listener = (_event, progress) => callback(progress)

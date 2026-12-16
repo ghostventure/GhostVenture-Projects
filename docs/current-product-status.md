@@ -26,6 +26,13 @@ No Firebase or website deployment was performed. The source and documentation ch
 
 Subscription, payment-reference, and license-issuance controls are centralized in the Billing window. OverHead reads the resulting entitlement/license state and enforces access. The implementation does not establish that paid checkout, Stripe webhooks, provider authentication, or live synchronization are configured and working. The shared billing production evidence remains limited to the 2026-10-22 audit; recheck deployment before making a current production claim.
 
+## Install Manager diagnostics follow-up
+
+- Added an exportable local JSON report for Windows compatibility, installed product versions, Manager signature/trust status, and backup inventory counts. The report excludes workspace/customer data, credentials, full paths, and log contents; it is not uploaded.
+- `npm run install-manager:build` completed. The local portable package is `release/install-manager/0.3.30/OverHead-Install-Manager-0.3.30-win-x64.exe` (110,306,646 bytes, unsigned).
+- Rebuilt the OverHead package with the updated Manager companion; the embedded companion hash matches the standalone Manager. The staged and installed Desktop package trees match at 76 files, and all 27 app-data hashes were unchanged across this package swap.
+- Relaunched OverHead from the updated `release/win-unpacked/OverHead.exe`. The portable Manager was not installed or published. The unsigned binaries remain local artifacts.
+
 ## Cleanup performed
 
 The local Vite output, unpacked Desktop package, and old Desktop staging folders were removed and rebuilt. Seventy-seven prior Desktop installer/ZIP files in the top-level `release` folder were removed. Cylinder and Manager artifacts, deployment records, and other historical source folders were preserved. The stale mixed `SHA256SUMS.txt` is called out above for the next signed release workflow.

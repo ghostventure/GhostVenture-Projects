@@ -56,6 +56,10 @@
           <div class="setting-row data-setting"><div><strong>Local data folder</strong><p id="data-folder-description">Workspace database, settings, and app-local browser state. Moving it copies and verifies files first; the app must be closed.</p><code id="data-root">—</code></div><button class="secondary" id="choose-data">Choose folder</button></div>
           <div class="setting-actions"><button class="primary" id="save-config">Apply configuration</button><span id="config-message" class="inline-message"></span></div>
         </article>
+        <article class="settings-card diagnostics-card">
+          <div class="setting-row"><div><strong>Export a diagnostics report</strong><p>The report includes Windows compatibility, installed product versions, publisher status, and backup counts. It excludes workspace records, customer files, credentials, full file paths, and log contents. Review the saved JSON before sharing it.</p></div><button class="secondary" id="export-diagnostics">Export report</button></div>
+          <span id="diagnostics-message" class="inline-message" role="status"></span>
+        </article>
       </section>
 
       <section id="backup-panel" class="panel" role="tabpanel" hidden>

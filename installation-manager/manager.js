@@ -462,6 +462,24 @@ byId('save-config').addEventListener('click', async () => {
   } catch (error) { byId('config-message').textContent = error.message || String(error); toast(error.message || String(error), true); setOperationSummary(`Configuration may be partially applied. ${error.message || 'Refresh status before retrying.'}`, 'error'); await refreshSnapshot() }
   finally { setBusy(false) }
 })
+byId('export-diagnostics').addEventListener('click', async () => {
+  const button = byId('export-diagnostics')
+  button.disabled = true
+  byId('diagnostics-message').textContent = ''
+  try {
+    const result = await window.installManager.exportDiagnostics()
+    if (result.canceled) return
+    const message = `Diagnostics report saved to ${result.path}. Review it before sharing.`
+    byId('diagnostics-message').textContent = message
+    setOperationSummary(message)
+    toast('Diagnostics report exported. Review it before sharing.')
+  } catch (error) {
+    const message = error.message || 'The diagnostics report could not be saved.'
+    byId('diagnostics-message').textContent = message
+    setOperationSummary(message, 'error')
+    toast(message, true)
+  } finally { button.disabled = false }
+})
 byId('open-data').addEventListener('click', () => window.installManager.openDataRoot())
 byId('open-backups').addEventListener('click', () => window.installManager.openBackups())
 byId('confirm-restore').addEventListener('click', async () => {

@@ -977,6 +977,87 @@ function listBackups() {
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
 }
 
+async function exportDiagnosticReport() {
+  const current = await snapshot()
+  const backups = listBackups()
+  const detected = current.compatibility?.detected || {}
+  const windows = detected.os || {}
+  const hardware = detected.hardware || {}
+  const powershell = detected.powershell || {}
+  const blockers = current.compatibility?.blockers || []
+  const blockerCategories = new Set(blockers.map((message) => {
+    if (/space|storage|data folder|backup destination|installation destination/i.test(message)) return 'storage'
+    if (/package integrity/i.test(message)) return 'package-integrity'
+    if (/PowerShell|Authenticode/i.test(message)) return 'Windows components'
+    if (/processor|memory|x64|architecture/i.test(message)) return 'hardware'
+    if (/Windows|workstation|edition|Server/i.test(message)) return 'operating-system compatibility'
+    return 'other compatibility check'
+  }))
+  const report = {
+    schemaVersion: 1,
+    generatedAt: new Date().toISOString(),
+    privacy: {
+      includesWorkspaceRecords: false,
+      includesCustomerFiles: false,
+      includesCredentials: false,
+      includesFullFilePaths: false,
+      includesLogContents: false,
+      note: 'This report contains system, product, compatibility, trust, and backup-count metadata only. Review it before sharing.',
+    },
+    manager: {
+      version: app.getVersion(),
+      signatureStatus: current.managerSignature || 'Not checked',
+      trusted: Boolean(current.managerTrusted),
+      trustMode: current.managerTrustMode || 'unconfigured',
+      expectedPublisherConfigured: Boolean(current.expectedSignerConfigured),
+    },
+    selectedProduct: {
+      id: current.productId || '',
+      installed: Boolean(current.installed),
+      version: current.version || '',
+      installAllowed: Boolean(current.installAllowed),
+      running: Boolean(current.appRunning),
+      billingModuleSupported: Boolean(current.billingModuleSupported),
+    },
+    products: (current.products || []).map((product) => ({
+      id: product.id,
+      installed: Boolean(product.installed),
+      version: product.version || '',
+      installAllowed: Boolean(product.installAllowed),
+    })),
+    system: {
+      edition: current.edition || '',
+      windowsCaption: windows.caption || '',
+      windowsBuild: windows.build || 0,
+      architecture: windows.architecture || '',
+      productType: windows.productType || 0,
+      powershellVersion: powershell.version || '',
+      authenticodeAvailable: Boolean(powershell.authenticodeAvailable),
+      logicalProcessors: hardware.logicalProcessors || 0,
+      cores: hardware.cores || 0,
+      memoryGiB: hardware.memoryBytes ? Number((hardware.memoryBytes / (1024 ** 3)).toFixed(1)) : 0,
+      compatibilityStatus: current.compatibility?.status || 'unknown',
+      compatible: Boolean(current.compatibility?.supported),
+      runtimeIntegrity: Array.isArray(detected.runtime?.missing) && detected.runtime.missing.length === 0,
+      issueCategories: [...blockerCategories],
+    },
+    backupInventory: {
+      count: backups.length,
+      newestCreatedAt: backups[0]?.createdAt || '',
+      totalFileCount: backups.reduce((total, backup) => total + Number(backup.fileCount || 0), 0),
+    },
+  }
+  const defaultPath = `OverHead-Install-Manager-Diagnostics-${new Date().toISOString().slice(0, 10)}.json`
+  const selection = await dialog.showSaveDialog(mainWindow, {
+    title: 'Save OverHead Install Manager diagnostics',
+    defaultPath,
+    filters: [{ name: 'JSON report', extensions: ['json'] }],
+  })
+  if (selection.canceled || !selection.filePath) return { canceled: true }
+  fs.writeFileSync(selection.filePath, `${JSON.stringify(report, null, 2)}\n`, { encoding: 'utf8' })
+  return { canceled: false, path: selection.filePath, generatedAt: report.generatedAt }
+}
+
 async function restoreBackup(payload = {}) {
   if (operationRunning) throw new Error('Another manager operation is already running.')
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Restore options are invalid.')
@@ -1196,6 +1277,7 @@ bind('manager:choose-data-root', async () => {
 bind('manager:open-backups', async () => shell.openPath(getProductTarget(detectProductSelection().selection.id).backupRoot))
 bind('manager:open-data-root', async () => shell.openPath(configuredDataRoot(detectProductSelection().selection.id)))
 bind('manager:list-backups', listBackups)
+bind('manager:export-diagnostics', exportDiagnosticReport)
 bind('manager:restore', restoreBackup)
 
 const lock = app.requestSingleInstanceLock()

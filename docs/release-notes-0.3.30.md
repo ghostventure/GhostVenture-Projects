@@ -23,6 +23,8 @@
 - Missing, mismatched, expired, suspended, or unreachable license data pins the current process in Demo Mode. Reads and Billing remain available; workspace writes, background jobs, customer synchronization, and seat reservation are held until restart and fresh shared sign-in.
 - The License and Plans page hides cached plan features unless the remote license is verified. Billing events do not unlock a Demo Mode process, and Demo Mode skips timed retries. The existing five-minute billing sync remains active for sessions that passed verification.
 - The dedicated Billing preload exposes billing and license-management APIs. The OverHead preload keeps license reads and the action to open Billing; its other APIs remain limited to workspace functionality.
+- The Install Manager can export a local diagnostics JSON with OS compatibility, installed product versions, Manager signature/trust status, and backup inventory counts. It excludes workspace records, customer files, credentials, full file paths, and log contents; no report upload occurs.
+- The local Desktop package embeds this updated Manager companion; its SHA-256 matches the standalone portable Manager build.
 - This build does not prove that paid checkout, webhooks, or a production billing service are configured.
 - `npm run dist:win` builds the renderer, Install Manager companion, unpacked Desktop app, and Windows NSIS installer.
 
