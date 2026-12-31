@@ -18,9 +18,11 @@
 
 ## Pick up
 
-1. Start from the merged Ghost Surfer improvements source. Confirm PR #2 has
-   landed in the branch used for the release; the Windows workflow rejects a
-   feature branch and requires `refs/heads/main`.
+1. Acknowledge this handoff with the current release state, work understood,
+   blockers, and first action. Begin build and smoke-check work from PR #2's
+   head branch now. The signed release workflow rejects a feature branch and
+   requires `refs/heads/main`, so merge the source to `main` before dispatching
+   it or publishing the release.
 2. Build the Windows app on Windows and smoke-check install, upgrade, uninstall,
    tray hide/show/quit, temporary-session isolation, and per-site alert
    clearing. Confirm temporary downloads remain at the user-selected path.

@@ -16,8 +16,10 @@
 
 ## Pick up
 
-1. Start from the merged Ghost Surfer improvements source. Confirm PR #2 has
-   landed before producing a release artifact.
+1. Acknowledge this handoff with the current release state, work understood,
+   blockers, and first action. Begin build and smoke-check work from PR #2's
+   head branch now. Wait for the source to merge before publishing a release
+   artifact.
 2. Build the Linux app on x86_64 Kali with glibc 2.43. Inspect the current
    `Ghost Surfer.spec` and the published 0.2.6 archive to preserve the existing
    launch and per-user install layout. Add or document a reproducible Linux
