@@ -3,8 +3,8 @@ set -euo pipefail
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 project_root="$(cd "$script_dir/../.." && pwd)"
-tag="${GITHUB_RELEASE_TAG:-v0.2.6}"
-version="${MACOS_VERSION:-0.2.4}"
+tag="${GITHUB_RELEASE_TAG:-v0.2.7}"
+version="${MACOS_VERSION:-0.2.5}"
 package="$script_dir/Ghost-Surfer-macOS-${version}.pkg"
 manager="$project_root/site/downloads/Ghost-Surfer-Install-Manager-macOS-1.0.zip"
 temporary_directory="$(mktemp -d)"

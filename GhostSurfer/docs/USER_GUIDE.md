@@ -46,17 +46,17 @@ On first launch, choose whether to enable automatic update checks and background
 
 ## Published builds
 
-The current GitHub release contains Windows 0.2.6, Linux 0.2.6, and Mac 0.2.4 installers. The browser UX improvements described above are present in the working source but have not yet been included in newer release binaries. The Mac install manager is hosted on Firebase and downloads the Mac browser package from GitHub.
+The current Mac browser package is 0.2.5, published on GitHub release v0.2.7. The native Mac menus and Apple local-profile features are included. Windows and Linux remain at version 0.2.6; their latest working-source privacy activity, tray, and temporary-session features have not been included in a public desktop package. The Mac install manager is hosted on Firebase and fetches the Mac browser package from GitHub.
 
 ## Working-source additions: quick menus and temporary sessions
 
-The tray and temporary-session features below are in the working source and are not part of the currently published Windows/Linux 0.2.6 or Mac 0.2.4 release packages.
+The Windows/Linux tray and temporary-session features below are in working source and are not part of the currently published Windows/Linux 0.2.6 packages.
 
 On Windows and Linux, the system-tray menu can show or hide the browser, open a regular tab or a temporary session, clear browsing data, or quit Ghost Surfer. **Hide window** keeps Ghost Surfer running in the tray; closing the browser window still quits the app. Choose **Quit Ghost Surfer** in the tray menu to end a hidden session. The tray icon appears only when the operating system provides a usable system tray.
 
 Start a temporary session from the left rail or with **Ctrl+Shift+N**. Its tabs use an isolated in-memory browser profile. First-party cookies work only inside that temporary profile; third-party cookies remain blocked. Temporary tabs do not add pages to saved history, closed-tab recovery, or session restore, and their tracker alerts are not saved to the regular profile. Duplicating a temporary tab or opening a popup from it keeps the page in the same temporary profile. When the last temporary tab closes, Ghost Surfer releases that profile. Downloaded files are saved to the folder you choose and remain there after the tabs close; the temporary session does not delete them. Bookmarks are saved to the regular profile; the Bookmark action explains that you need a regular tab to save a page.
 
-The working Mac source adds Chrome- and Safari-style app menus: **File** for tabs, address entry, bookmarks, and reopening closed tabs; **Edit** for standard text commands; **View** for navigation, reload, zoom, Find, Reader, Ghost Control, and Downloads; **History** and **Bookmarks** for recent items; **Profiles** for the active profile and profile manager; and **Help** for support and policy pages. The separate menu-bar extra offers quick access to browser and update actions. These menu additions are not in the published Mac 0.2.4 package. Independent multi-window browsing is not included yet.
+Mac 0.2.5 adds Chrome- and Safari-style app menus: **File** for tabs, address entry, bookmarks, and reopening closed tabs; **Edit** for standard text commands; **View** for navigation, reload, zoom, Find, Reader, Ghost Control, and Downloads; **History** and **Bookmarks** for recent items; **Profiles** for the active profile and profile manager; and **Help** for support and policy pages. The separate menu-bar extra offers quick access to browser and update actions. Independent multi-window browsing is not included yet.
 
 ## Working-source addition: local profiles on Apple platforms
 

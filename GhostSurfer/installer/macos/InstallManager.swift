@@ -30,8 +30,8 @@ final class InstallManager {
     private var installTask: Task<Void, Never>?
     private var downloadedPackageVerified = false
 
-    private let packageURL = URL(string: "https://github.com/ghostventure/GhostVenture-Projects/releases/download/v0.2.6/Ghost-Surfer-macOS-0.2.4.pkg")!
-    private let expectedSHA256 = "82894ecfcde3bd86c14fa739e01b8b6247d5aa195ff539b203d54654dbc2b28d"
+    private let packageURL = URL(string: "https://github.com/ghostventure/GhostVenture-Projects/releases/download/v0.2.7/Ghost-Surfer-macOS-0.2.5.pkg")!
+    private let expectedSHA256 = "379945fec526ba4cc0dd2352bba8f0fde5dfe95b45c3b82c77a17bbcda5657da"
     var canInstall: Bool {
         if case .ready = phase { return true }
         if case .failed = phase { return true }
@@ -45,7 +45,7 @@ final class InstallManager {
 
     private var packageDestination: URL {
         FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Ghost-Surfer-macOS-0.2.4.pkg")
+            .appendingPathComponent("Ghost-Surfer-macOS-0.2.5.pkg")
     }
 
     func install() {
@@ -95,7 +95,7 @@ final class InstallManager {
     func openDownloadedPackage() {
         guard canOpenDownloadedPackage else { return }
         guard NSWorkspace.shared.open(packageDestination) else {
-            status = "macOS could not open the verified package. Open Ghost-Surfer-macOS-0.2.4.pkg from your Downloads folder."
+            status = "macOS could not open the verified package. Open Ghost-Surfer-macOS-0.2.5.pkg from your Downloads folder."
             phase = .failed(status)
             return
         }
@@ -182,6 +182,12 @@ private final class InstallDownloadDelegate: NSObject, URLSessionDownloadDelegat
     ) {
         onProgress(totalBytesWritten, totalBytesExpectedToWrite)
     }
+
+    nonisolated func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didFinishDownloadingTo location: URL
+    ) {}
 }
 
 private struct InstallManagerView: View {

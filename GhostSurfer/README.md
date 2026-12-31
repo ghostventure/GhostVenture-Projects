@@ -18,7 +18,7 @@ The desktop app is built with Python, PySide6, and QtWebEngine. It includes a la
 - `macOS/`: native SwiftUI and WebKit app for Mac, reusing the iOS browser state and privacy rules.
 - `installer/macos/`: universal `.pkg` build script and installer notes.
 
-The website is the installation orchestrator: it detects the visitor's OS family and architecture, then offers a manager only when its package is marked ready and available. The manager checks the system in more detail and selects an app release from `site/downloads/installer-manifest.json`. Linux x86_64 and Mac manager packages are live on Firebase Hosting; the Windows manager remains unavailable until its package is provided. The Mac manager is Intel x86_64 and may require Rosetta 2 on Apple silicon. The Linux and Windows desktop releases are published on GitHub v0.2.6. The Mac app archive and its signed Sparkle updates are hosted on Firebase. App filenames and hashes are listed in `site/downloads/SHA256SUMS.txt`.
+The website is the installation orchestrator: it detects the visitor's OS family and architecture, then offers a manager only when its package is marked ready and available. The manager checks the system in more detail and selects an app release from `site/downloads/installer-manifest.json`. Linux x86_64 and Mac manager packages are live on Firebase Hosting; the Windows manager remains unavailable until its package is provided. The Mac manager is Intel x86_64 and may require Rosetta 2 on Apple silicon. Windows and Linux desktop releases remain at v0.2.6; the Mac 0.2.5 package and its signed Sparkle update are published under GitHub release v0.2.7 and Firebase Hosting. App filenames and hashes are listed in `site/downloads/SHA256SUMS.txt`.
 
 ## Website presentation
 
@@ -26,7 +26,7 @@ The site-wide Ghost Surfer name uses a spectral serif, icy gradient, and blue-pu
 
 ## Unreleased working-source improvements
 
-The working source includes per-site privacy activity, Windows/Linux tray controls and temporary sessions, expanded native Mac menus, and separate local profiles on iOS and Mac. Apple profile archives use passphrase-based authenticated encryption and omit cookies and WebKit website storage. A manual Windows workflow can sign and attest a build artifact. These changes are documented in the [user guide](docs/USER_GUIDE.md) and [release integrity guide](docs/WINDOWS-RELEASE-INTEGRITY.md); they are not in the public 0.2.6 desktop or 0.2.4 Mac packages.
+Windows/Linux per-site privacy activity, tray controls, and temporary sessions remain in working source pending a desktop release. Mac local profiles, encrypted archive export/import, and native menus are in Mac 0.2.5. A manual Windows workflow can sign and attest a build artifact. These changes are documented in the [user guide](docs/USER_GUIDE.md) and [release integrity guide](docs/WINDOWS-RELEASE-INTEGRITY.md).
 
 ## Production Homepage Recovery
 
@@ -60,7 +60,7 @@ For the manual Windows signed-build and GitHub provenance flow, configure the pr
 
 Open `iOS/GhostSurfer.xcodeproj` to build the iPhone and iPad app, or `macOS/GhostSurferMac.xcodeproj` to build the Mac app. Both targets use SwiftUI and WebKit and support macOS 14 or iOS 17 and later.
 
-To create a universal Mac package, run `installer/macos/build-installer.sh` from this folder. The script currently defaults to version 0.2.0; set `VERSION` to the intended release and update the app's version metadata before creating a new public release. The hosted Mac app is version 0.2.4. The package is unsigned and unnotarized; the app bundle is ad-hoc signed. Existing 0.1.0 installs need a one-time reinstall before in-app updates are available. Local builds may use ad-hoc signing; public release builds must set `RELEASE_BUILD=1` plus `APP_SIGN_IDENTITY`, `INSTALLER_SIGN_IDENTITY`, and a `NOTARY_PROFILE`. That mode verifies the installer signature, notarization ticket, and Gatekeeper assessment before copying the package into release assets.
+To create a universal Mac package, run `installer/macos/build-installer.sh` from this folder. The script defaults to version 0.2.5. The package is unsigned and unnotarized; the app bundle is ad-hoc signed. Existing 0.1.0 installs need a one-time reinstall before in-app updates are available. For a Developer ID release, set `RELEASE_BUILD=1` plus `APP_SIGN_IDENTITY`, `INSTALLER_SIGN_IDENTITY`, and a `NOTARY_PROFILE`; that mode verifies the installer signature, notarization ticket, and Gatekeeper assessment before copying the package into release assets.
 
 ## Linux installation and manager build
 
@@ -76,7 +76,7 @@ GO111MODULE=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflag
 
 ## Deploy the website
 
-Use the GitHub [`codex/ghost-surfer-site-linux-20261108`](https://github.com/ghostventure/GhostVenture-Projects/tree/codex/ghost-surfer-site-linux-20261108) site source. Before deploying, restore the Mac 0.2.4 package and signed update assets from the current Hosting release; release binaries are excluded from Git. Restore the signed `appcast-macos.xml` and referenced update archives without editing their contents. Verify the installer against `site/downloads/SHA256SUMS.txt`, then deploy **Hosting only** (`firebase deploy --only hosting --project ghost-surfer-browser`).
+Deploy Hosting only (`firebase deploy --only hosting --project ghost-surfer-browser`) after verifying the local Mac installer, manager, appcast, and Sparkle update archive against `site/downloads/SHA256SUMS.txt` and the release preflight.
 
 Install Node.js, then run these commands from this folder:
 

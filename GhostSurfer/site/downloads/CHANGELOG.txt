@@ -1,11 +1,4 @@
 Ghost Surfer Browser
-Working-source update: 2026-12-31 (not released)
-- Windows and Linux source adds a system-tray menu and isolated temporary sessions. Temporary browsing data stays in memory; downloaded files remain in the folder the user selects.
-- Native Mac source adds Chrome- and Safari-style app menus, a menu-bar extra, file open, print and PDF export, and improved history and bookmark menus.
-- Native iOS and Mac source adds separate local profiles and encrypted profile archive export/import. Archives include browser metadata and settings, bookmarks, history, and saved regular-tab URLs; cookies and WebKit website storage are excluded. Import creates a new profile.
-- Desktop privacy controls show recent blocked hosts and reasons per site, with controls to remove those local alert entries.
-- A manual Windows workflow can build, Authenticode-sign, and attest a package artifact. It does not publish a release or deploy the website.
-- These are source changes and are not included in the public packages listed below. No new release artifacts or checksums are published here.
 
 Current Windows release: 0.2.6
 Package: GhostSurfer-Setup-v0.2.6.zip
@@ -24,14 +17,19 @@ SHA-256: D282375058005AE63C1F9C7791ABE1201E195D8334E127768CD1D08F8C4A6A52
 - Linux checks for newer releases at startup; downloading and applying an update require confirmation.
 - Built and smoke-checked on Kali Linux with glibc 2.43; older distributions are not yet verified.
 
-Current macOS release: 0.2.4
+Current macOS release: 0.2.5
+Package: Ghost-Surfer-macOS-0.2.5.pkg
+GitHub release: v0.2.7
+SHA-256: 379945FEC526BA4CC0DD2352BBA8F0FDE5DFE95B45C3B82C77A17BBCDA5657DA
+- Added named local profiles and encrypted profile archive export/import. Archives exclude cookies and WebKit website storage.
+- Added Chrome- and Safari-style app menus, a menu-bar extra, Open File, Print, and Save as PDF.
+- The Sparkle updater checks a signed feed after opt-in and prompts before installing an update.
+- The installer package is unsigned and unnotarized; Gatekeeper may require manual approval.
+- Per-site cookie controls, temporary sessions, and optional local Tor routing are currently Windows and Linux features.
+
+Previous macOS release: 0.2.4
 Package: Ghost-Surfer-macOS-0.2.4.pkg
 SHA-256: 82894ECFCDE3BD86C14FA739E01B8B6247D5AA195FF539B203D54654DBC2B28D
-- Updated the outline around the ghost in the native app icon.
-- The Mac app includes private tabs, WebKit tracking protection, HTTPS upgrades, bookmarks, and history.
-- Optional automatic update checks and signed update archives are available with user consent.
-- The installer package is unsigned and unnotarized; Gatekeeper may require manual approval.
-- Per-site cookie controls and optional local Tor routing are currently Windows and Linux features.
 
 Previous macOS release: 0.2.3
 Package: Ghost-Surfer-macOS-0.2.3.pkg
