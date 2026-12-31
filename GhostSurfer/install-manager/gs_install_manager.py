@@ -3,8 +3,11 @@ from __future__ import annotations
 import base64
 import ctypes
 import hashlib
+import hmac
+import json
 import os
 import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -53,6 +56,8 @@ VC_REDIST_URL = "https://aka.ms/vc14/vc_redist.x64.exe"
 VC_MINIMUM = (14, 28, 0, 0)
 VC_DOWNLOAD_LIMIT = 50 * 1024 * 1024
 LEGAL_CONTENT_VERSION = "2026-10-31-v1"
+GITHUB_RELEASES_API = "https://api.github.com/repos/ghostventure/GhostVenture-Projects/releases?per_page=30"
+GITHUB_PACKAGE_RE = re.compile(r"^(?:GhostSurfer-Setup-v?|Ghost-Surfer-Setup-Windows-)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\.zip$", re.IGNORECASE)
 WEBENGINE_FILES = (
     "PySide6/QtWebEngineCore.pyd",
     "PySide6/QtWebEngineWidgets.pyd",
@@ -334,6 +339,76 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def download_latest_github_package(destination: Path, machine: str, progress) -> tuple[Path, str]:
+    """Fetch the newest stable package matching this Windows architecture."""
+    if machine not in {"AMD64", "X86_64"}:
+        raise RuntimeError(f"No Ghost Surfer package is published for {machine or 'unknown architecture'}.")
+    request = urllib.request.Request(GITHUB_RELEASES_API, headers={"Accept": "application/vnd.github+json", "User-Agent": "GS-Install-Manager/1.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            if urllib.parse.urlparse(response.geturl()).hostname != "api.github.com":
+                raise RuntimeError("GitHub release lookup redirected outside api.github.com.")
+            releases = json.loads(response.read(2 * 1024 * 1024 + 1))
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Could not check GitHub releases ({exc.__class__.__name__}).") from None
+    if not isinstance(releases, list):
+        raise RuntimeError("GitHub returned invalid release metadata.")
+    choices = []
+    for release in releases:
+        if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
+            continue
+        tag = str(release.get("tag_name") or "")
+        assets = release.get("assets")
+        if not isinstance(assets, list):
+            continue
+        for asset in assets:
+            if not isinstance(asset, dict):
+                continue
+            name = str(asset.get("name") or "")
+            match = GITHUB_PACKAGE_RE.fullmatch(name)
+            if not match or match.group(1) != tag.lstrip("v"):
+                continue
+            digest = str(asset.get("digest") or "").removeprefix("sha256:").lower()
+            url = urllib.parse.urlparse(str(asset.get("browser_download_url") or ""))
+            size = int(asset.get("size") or 0)
+            if url.scheme != "https" or url.hostname != "github.com" or "/ghostventure/GhostVenture-Projects/releases/download/" not in url.path or not re.fullmatch(r"[0-9a-f]{64}", digest) or not 1 <= size <= MAX_ARCHIVE_BYTES:
+                continue
+            try:
+                version_key = tuple(int(part) for part in tag.lstrip("v").split("."))
+            except ValueError:
+                continue
+            choices.append((version_key, name, url.geturl(), digest, size))
+    if not choices:
+        raise RuntimeError("No compatible, verifiable stable Ghost Surfer package was found on GitHub.")
+    _version, name, url, expected_hash, expected_size = max(choices)
+    progress(5, f"Downloading {name} from GitHub")
+    req = urllib.request.Request(url, headers={"User-Agent": "GS-Install-Manager/1.0", "Accept": "application/octet-stream"})
+    digest = hashlib.sha256()
+    total = 0
+    try:
+        with urllib.request.urlopen(req, timeout=60) as response, destination.open("wb") as output:
+            final = urllib.parse.urlparse(response.geturl())
+            if final.scheme != "https":
+                raise RuntimeError("GitHub package download left HTTPS.")
+            while True:
+                chunk = response.read(CHUNK_BYTES)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > expected_size or total > MAX_ARCHIVE_BYTES:
+                    raise RuntimeError("GitHub package exceeded its published size.")
+                output.write(chunk)
+                digest.update(chunk)
+                progress(min(35, 5 + int(30 * total / expected_size)), f"Downloading Ghost Surfer ({total / 1024**2:.0f} MiB)")
+    except Exception:
+        destination.unlink(missing_ok=True)
+        raise
+    if total != expected_size or not hmac.compare_digest(digest.hexdigest(), expected_hash):
+        destination.unlink(missing_ok=True)
+        raise RuntimeError("The GitHub package failed its published size or SHA-256 check.")
+    return destination, name
+
+
 def _powershell(script: str) -> str:
     executable = shutil.which("powershell.exe") or str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
     if not Path(executable).is_file():
@@ -493,6 +568,11 @@ class OperationWorker(QObject):
         self.queued.emit(False, f"Ghost Surfer has closed; continuing the {action.lower()}.")
 
     def _install(self) -> None:
+        if self.source == Path("__github_latest__"):
+            cache = Path(tempfile.gettempdir()) / "GSInstallManager"
+            cache.mkdir(parents=True, exist_ok=True)
+            self.source, release_name = download_latest_github_package(cache / "GhostSurfer-latest.zip", platform.machine().upper(), self.progress.emit)
+            self.progress.emit(38, f"Verified {release_name}; checking package")
         if self.source is None:
             raise ValueError("Choose a Ghost Surfer package first.")
         if self.install_vc:
@@ -761,8 +841,11 @@ class InstallManagerWindow(QMainWindow):
         self.folder_button.clicked.connect(self._choose_folder)
         self.zip_button = QPushButton("Browse ZIP")
         self.zip_button.clicked.connect(self._choose_zip)
+        self.github_button = QPushButton("Download latest from GitHub")
+        self.github_button.clicked.connect(self._choose_github)
         source_row.addWidget(self.folder_button)
         source_row.addWidget(self.zip_button)
+        source_row.addWidget(self.github_button)
         layout.addLayout(source_row)
 
         self.desktop_check = QCheckBox("Create a desktop shortcut")
@@ -855,7 +938,7 @@ class InstallManagerWindow(QMainWindow):
             self.payload_check_label.setText("App payload / WebEngine: not checked — choose a ZIP or payload folder")
             self.system_checks.update({"payload": {"ok": False, "message": "No package selected", "size": 0}, "disk_ok": False})
             return
-        package = inspect_package(self.source)
+        package = {"ok": True, "size": 1024**3, "is_zip": True, "message": "Will be checked after GitHub download"} if self.source == Path("__github_latest__") else inspect_package(self.source)
         factor = 2 if package.get("is_zip") else 1
         required = int(package.get("size", 0)) * factor + 512 * 1024 * 1024
         disk_ok = location["free"] >= required
@@ -876,6 +959,12 @@ class InstallManagerWindow(QMainWindow):
         if filename:
             self._set_source(Path(filename))
 
+    def _choose_github(self) -> None:
+        self.source = Path("__github_latest__")
+        self.source_edit.setText("Latest stable GitHub release (verified before install)")
+        self.progress_label.setText("GitHub release selected. Install or Update to download and verify it.")
+        self._refresh_checks()
+
     def _set_source(self, source: Path) -> None:
         self.source = source
         self.source_edit.setText(str(source))
@@ -891,6 +980,7 @@ class InstallManagerWindow(QMainWindow):
         self.launch_button.setEnabled(False)
         self.folder_button.setEnabled(False)
         self.zip_button.setEnabled(False)
+        self.github_button.setEnabled(False)
         self.desktop_check.setEnabled(False)
         self.personal_vault_check.setEnabled(False)
         self.cancel_button.hide()
@@ -936,6 +1026,7 @@ class InstallManagerWindow(QMainWindow):
         self.cancel_button.hide()
         self.folder_button.setEnabled(True)
         self.zip_button.setEnabled(True)
+        self.github_button.setEnabled(True)
         self.desktop_check.setEnabled(True)
         self._refresh_state()
         self._refresh_checks()

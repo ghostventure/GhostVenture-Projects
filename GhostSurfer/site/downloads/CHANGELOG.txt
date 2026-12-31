@@ -1,4 +1,16 @@
 Ghost Surfer Browser
+Release: 2026-12-31
+Version: 0.2.7
+Package: Ghost-Surfer-Setup-Windows-0.2.7.zip
+GitHub update package: Ghost-Surfer-Setup-Windows-0.2.7.zip
+
+2026-12-31
+- Added named local profiles with separate bookmarks, history, settings, and website data.
+- Added DPAPI-encrypted profile archive export/import; archives exclude website cookies and cache and are bound to the current Windows account.
+- Added direct GitHub release download to GS Install Manager with published SHA-256 and size verification.
+- Fixed browser startup initialization issues found during the Windows smoke test.
+
+Ghost Surfer Browser
 Release: 2026-11-02
 Version: 0.2.6
 Package: Ghost-Surfer-Setup-Windows-0.2.6.zip

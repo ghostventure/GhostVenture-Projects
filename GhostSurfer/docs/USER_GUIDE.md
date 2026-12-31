@@ -104,6 +104,10 @@ ChatGPT cannot connect directly to a local server. To connect, add the MCP serve
 
 ## Downloads and browser data
 
+When Ghost Surfer starts, choose **Default** or a named local profile. Choose **Create a profile…** to add another profile. Each named profile keeps its own settings, bookmarks, history, privacy choices, and website data. Close and reopen Ghost Surfer to switch profiles. The existing Default profile remains in its current data location.
+
+Under **Tabs & Data > Browser Data**, **Export backup** can create an encrypted `.gsvault` profile archive protected for the current Windows account, or a readable JSON backup for compatibility. Archives include bookmarks, history, cookie decisions, privacy alerts, download history, and settings. Website cookies and cache are excluded. An encrypted archive can be imported only by the Windows account that created it.
+
 The Downloads panel shows progress and recent results, including the source URL and saved file path. Select an entry to open the downloaded file or its folder; cancel an active transfer; clear finished entries from the list; or choose **Delete file & record**. Deletion asks for confirmation before removing an inactive file and its history entry. If the file is already missing, the action removes only the record. Ghost Surfer keeps up to 500 download-history entries.
 
 Under **Tabs & Data > Browser Data**, review the local data summary, export a JSON backup, set history retention, or use **Recover from a saved copy**. A backup contains bookmarks, history, cookie decisions, privacy alerts, and download history. It does not contain website cookies or cache. Backups are readable JSON; store them privately. Restoring a copy asks for confirmation and saves a safety copy of current data first.

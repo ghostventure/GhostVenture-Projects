@@ -67,16 +67,18 @@ from ghost_guard import (
     suspicious_url_reason,
 )
 from download_safety import inspect_download_name
-from personal_data_vault import PersonalDataVaultDialog
+from personal_data_vault import PersonalDataVaultDialog, _protect, _unprotect
 from personal_data_guard import PersonalDataRequestDialog, SiteRecognitionStore, SiteVerificationWorker, install_personal_data_monitor
 from extension_features import ExtensionFeatures
 from chatgpt_bridge import ChatGPTBridgeSettings
 
 
 APP_NAME = "Ghost Surfer"
-APP_VERSION = "0.2.6"
+APP_VERSION = "0.2.7"
 GITHUB_REPOSITORY_URL = "https://github.com/ghostventure/GhostVenture-Projects"
 GITHUB_RELEASES_URL = f"{GITHUB_REPOSITORY_URL}/releases"
+ACTIVE_PROFILE_ID: str | None = None
+ACTIVE_PROFILE_NAME = "Default"
 HOME_URL = "https://duckduckgo.com/"
 DASHBOARD_URL = "ghostsurfer://dashboard"
 SEARCH_URL = "https://www.startpage.com/sp/search?query={query}"
@@ -108,8 +110,50 @@ def app_data_dir() -> Path:
     if not base:
         base = str(Path.home() / "AppData" / "Local" / "GhostSurfer")
     path = Path(base)
+    if ACTIVE_PROFILE_ID:
+        path = path / "profiles" / ACTIVE_PROFILE_ID
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def select_local_profile(app: QApplication) -> bool:
+    """Select or create an isolated local browser profile for this run."""
+    global ACTIVE_PROFILE_ID, ACTIVE_PROFILE_NAME
+    root_value = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
+    root = Path(root_value) if root_value else Path.home() / "AppData" / "Local" / "GhostSurfer"
+    registry_path = root / "profiles.json"
+    try:
+        registry = json.loads(registry_path.read_text(encoding="utf-8")) if registry_path.exists() else {"profiles": []}
+    except (OSError, json.JSONDecodeError):
+        registry = {"profiles": []}
+    profiles = registry.get("profiles", []) if isinstance(registry, dict) else []
+    profiles = [row for row in profiles if isinstance(row, dict) and isinstance(row.get("id"), str) and isinstance(row.get("name"), str)]
+    entries = [("Default", None)] + [(row["name"], row["id"]) for row in profiles]
+    create_label = "＋ Create a profile…"
+    while True:
+        labels = [name for name, _profile_id in entries] + [create_label]
+        selected, accepted = QInputDialog.getItem(None, "Choose Ghost Surfer profile", "Profile (each profile has separate settings and website data):", labels, 0, False)
+        if not accepted:
+            return False
+        if selected != create_label:
+            ACTIVE_PROFILE_NAME = selected
+            ACTIVE_PROFILE_ID = next((profile_id for name, profile_id in entries if name == selected), None)
+            return True
+        name, accepted = QInputDialog.getText(None, "Create profile", "Profile name:")
+        name = name.strip()
+        if not accepted:
+            continue
+        if not name or len(name) > 40 or any(ord(char) < 32 for char in name) or any(name.casefold() == old.casefold() for old, _profile_id in entries):
+            QMessageBox.warning(None, "Invalid profile name", "Choose a unique name of 1 to 40 characters.")
+            continue
+        import uuid
+        profile_id = uuid.uuid4().hex
+        entries.append((name, profile_id))
+        root.mkdir(parents=True, exist_ok=True)
+        payload = {"version": 1, "profiles": [{"name": n, "id": i} for n, i in entries if i]}
+        temporary = registry_path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(temporary, registry_path)
 
 
 def ghost_icon_pixmap(size: int = 256) -> QPixmap:
@@ -185,7 +229,8 @@ def make_splash() -> QSplashScreen:
 class BrowserStore:
     BACKUP_FORMAT = "ghost-surfer-browser-data"
     BACKUP_VERSION = 1
-    BACKUP_KEYS = ("bookmarks", "history", "cookie_permissions", "spy_alerts", "download_history")
+    ENCRYPTED_BACKUP_MAGIC = b"GHOSTSURFER-PROFILE-1\0"
+    BACKUP_KEYS = ("bookmarks", "history", "cookie_permissions", "spy_alerts", "download_history", "settings")
 
     def __init__(self) -> None:
         self.path = app_data_dir() / "browser-data.json"
@@ -436,10 +481,13 @@ class BrowserStore:
             "exported_at": datetime.now().astimezone().isoformat(timespec="seconds"),
             "data": {key: self.data.get(key) for key in self.BACKUP_KEYS},
         }
+        encoded = json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
+        if destination.suffix.lower() in {".gsvault", ".gsp"}:
+            encoded = self.ENCRYPTED_BACKUP_MAGIC + _protect(encoded)
         temporary = destination.with_name(f".{destination.name}.{os.getpid()}.tmp")
         try:
-            with temporary.open("w", encoding="utf-8", newline="\n") as handle:
-                handle.write(json.dumps(payload, indent=2, ensure_ascii=False))
+            with temporary.open("wb") as handle:
+                handle.write(encoded)
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(temporary, destination)
@@ -453,7 +501,10 @@ class BrowserStore:
     def restore_backup(self, source: Path) -> None:
         if source.stat().st_size > 10 * 1024 * 1024:
             raise ValueError("The selected backup is larger than the 10 MB import limit.")
-        payload = json.loads(source.read_text(encoding="utf-8"))
+        raw = source.read_bytes()
+        if raw.startswith(self.ENCRYPTED_BACKUP_MAGIC):
+            raw = _unprotect(raw[len(self.ENCRYPTED_BACKUP_MAGIC):])
+        payload = json.loads(raw.decode("utf-8"))
         if not isinstance(payload, dict) or payload.get("format") != self.BACKUP_FORMAT or payload.get("version") != self.BACKUP_VERSION:
             raise ValueError("This file is not a supported Ghost Surfer browser-data backup.")
         incoming = payload.get("data")
@@ -464,7 +515,8 @@ class BrowserStore:
         permissions = incoming.get("cookie_permissions")
         alerts = incoming.get("spy_alerts")
         downloads = incoming.get("download_history", [])
-        if not all(isinstance(value, list) for value in (bookmarks, history, alerts, downloads)) or not isinstance(permissions, dict):
+        settings = incoming.get("settings", {})
+        if not all(isinstance(value, list) for value in (bookmarks, history, alerts, downloads)) or not isinstance(permissions, dict) or not isinstance(settings, dict):
             raise ValueError("The backup is incomplete or has invalid data types.")
         cleaned_bookmarks = [
             {"title": str(row.get("title") or row["url"]), "url": str(row["url"]), "folder": str(row.get("folder", ""))}
@@ -501,6 +553,7 @@ class BrowserStore:
         self.data["cookie_permissions"] = cleaned_permissions
         self.data["spy_alerts"] = cleaned_alerts
         self.data["download_history"] = cleaned_downloads
+        self.data["settings"] = {**self.data.get("settings", {}), **settings}
         if not self.save():
             self.data.update(previous)
             raise OSError(f"Could not save restored browser data: {self.last_error}")
@@ -722,7 +775,12 @@ class BrowserWindow(QMainWindow):
         self._privacy_flush_timer.setInterval(250)
         self._privacy_flush_timer.timeout.connect(self.flush_privacy_events)
         self.extensions_profile_enabled = bool(self.settings_data.get("extensions_profile_enabled", False))
-        if self.extensions_profile_enabled:
+        if ACTIVE_PROFILE_ID:
+            self.profile = QWebEngineProfile(f"GhostSurfer-{ACTIVE_PROFILE_ID}", self)
+            profile_path = app_data_dir() / "website-data"
+            self.profile.setPersistentStoragePath(str(profile_path))
+            self.profile.setCachePath(str(app_data_dir() / "website-cache"))
+        elif self.extensions_profile_enabled:
             self.profile = QWebEngineProfile("GhostSurferExtensions", self)
             self.profile.setPersistentStoragePath(str(app_data_dir() / "extensions-profile"))
             self.profile.setCachePath(str(app_data_dir() / "extensions-cache"))
@@ -735,7 +793,7 @@ class BrowserWindow(QMainWindow):
         self.profile.setUrlRequestInterceptor(self.privacy_interceptor)
         self.profile.downloadRequested.connect(self.handle_download)
 
-        self.setWindowTitle(APP_NAME)
+        self.setWindowTitle(f"{APP_NAME} — {ACTIVE_PROFILE_NAME}" if ACTIVE_PROFILE_ID else APP_NAME)
         self.setWindowIcon(QIcon(ghost_icon_pixmap(128)))
         self.setMinimumSize(920, 640)
         self.resize(1220, 820)
@@ -790,6 +848,10 @@ class BrowserWindow(QMainWindow):
         self.setStatusBar(self.status)
 
         self.build_shell()
+        # The control center wires tab actions while it is being built.
+        # Create the controller after the tab widget exists and before those
+        # connections are made; attach it after the first tab is available.
+        self.tab_features = TabFeatures(self)
         self.build_control_center()
         self.extension_features = ExtensionFeatures(self)
         self.extension_features.add_settings(self.control_page_layouts["Extensions"])
@@ -800,7 +862,6 @@ class BrowserWindow(QMainWindow):
         self.apply_style()
         self.page_ux = PageUxFeatures(self)
         self.add_tab(HOME_URL, switch=True)
-        self.tab_features = TabFeatures(self)
         self.tab_features.attach()
         self.apply_engine_settings()
         if self.store.tamper_detected:
@@ -1581,7 +1642,7 @@ class BrowserWindow(QMainWindow):
         recovery_btn.setObjectName("panelButton")
         recovery_btn.clicked.connect(self.show_recovery_center)
         data_layout.addWidget(recovery_btn)
-        data_layout.addWidget(QLabel("Backup includes bookmarks, history, cookie choices, privacy alerts, and download history. It excludes website cookies/cache and is readable JSON; store it somewhere private."))
+        data_layout.addWidget(QLabel("Profile archives include bookmarks, history, cookie choices, privacy alerts, and download history. Website cookies and cache are excluded. Encrypted .gsvault archives are protected for this Windows account; JSON backups remain available for compatibility."))
         layout.addWidget(data_group)
 
         maintenance_group = QGroupBox("Maintenance")
@@ -2291,27 +2352,35 @@ class BrowserWindow(QMainWindow):
 
     def export_browser_data(self) -> None:
         documents = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
-        default_path = Path(documents or str(Path.home())) / "Ghost Surfer Browser Data.json"
-        target, _filter = QFileDialog.getSaveFileName(self, "Export Ghost Surfer browser data", str(default_path), "JSON backup (*.json)")
+        default_path = Path(documents or str(Path.home())) / "Ghost Surfer Profile.gsvault"
+        target, selected_filter = QFileDialog.getSaveFileName(
+            self, "Export encrypted Ghost Surfer profile", str(default_path),
+            "Encrypted profile archive (*.gsvault);;Readable JSON backup (*.json)"
+        )
         if not target:
             return
-        if not target.lower().endswith(".json"):
+        if selected_filter.startswith("Encrypted") and not target.lower().endswith(".gsvault"):
+            target += ".gsvault"
+        elif selected_filter.startswith("Readable") and not target.lower().endswith(".json"):
             target += ".json"
         try:
             self.store.export_backup(Path(target))
         except (OSError, TypeError, ValueError) as exc:
             QMessageBox.warning(self, "Backup export failed", str(exc))
             return
-        self.status.showMessage(f"Browser-data backup saved: {Path(target).name}", 4500)
+        self.status.showMessage(f"Profile archive saved: {Path(target).name}", 4500)
 
     def restore_browser_data(self) -> None:
-        target, _filter = QFileDialog.getOpenFileName(self, "Restore Ghost Surfer browser data", str(Path.home()), "JSON backup (*.json)")
+        target, _filter = QFileDialog.getOpenFileName(
+            self, "Import Ghost Surfer profile archive", str(Path.home()),
+            "Ghost Surfer profile archives (*.gsvault *.json)"
+        )
         if not target:
             return
         answer = QMessageBox.question(
             self,
-            "Restore browser data?",
-            "This replaces bookmarks, history, cookie choices, and privacy alerts. A safety backup of the current data will be saved first. Website cookies and cache are not part of this restore.",
+            "Import profile archive?",
+            "This replaces bookmarks, history, cookie choices, and privacy alerts. A safety backup of the current data will be saved first. Website cookies and cache are excluded. Encrypted archives can be opened only by this Windows account.",
             QMessageBox.StandardButton.Cancel | QMessageBox.StandardButton.Yes,
             QMessageBox.StandardButton.Cancel,
         )
@@ -3732,6 +3801,8 @@ def main() -> int:
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("GhostSurferLocal")
     app.setWindowIcon(QIcon(ghost_icon_pixmap(128)))
+    if not select_local_profile(app):
+        return 0
     splash = make_splash()
     splash.show()
     app.processEvents()
