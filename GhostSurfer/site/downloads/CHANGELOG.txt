@@ -1,4 +1,12 @@
 Ghost Surfer Browser
+Working-source update: 2026-12-31 (not released)
+- Windows and Linux source adds a system-tray menu and isolated temporary sessions. Temporary browsing data stays in memory; downloaded files remain in the folder the user selects.
+- Native Mac source adds Chrome- and Safari-style app menus, a menu-bar extra, file open, print and PDF export, and improved history and bookmark menus.
+- Native iOS and Mac source adds separate local profiles and encrypted profile archive export/import. Archives include browser metadata and settings, bookmarks, history, and saved regular-tab URLs; cookies and WebKit website storage are excluded. Import creates a new profile.
+- Desktop privacy controls show recent blocked hosts and reasons per site, with controls to remove those local alert entries.
+- A manual Windows workflow can build, Authenticode-sign, and attest a package artifact. It does not publish a release or deploy the website.
+- These are source changes and are not included in the public packages listed below. No new release artifacts or checksums are published here.
+
 Current Windows release: 0.2.6
 Package: GhostSurfer-Setup-v0.2.6.zip
 SHA-256: B6BF707DEB45ED99DB0609AEF58B4A3E0DED34C4E63DE736E99FA391FD8C0839

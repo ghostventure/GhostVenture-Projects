@@ -61,6 +61,13 @@ struct BrowserRootView: View {
                 Text("Browse with more control").font(.system(size: 11)).foregroundStyle(SurferPalette.muted)
             }
             Spacer()
+            Button { browser.showingGhostControl = true } label: {
+                Label(browser.activeProfileName, systemImage: "person.crop.circle")
+                    .font(.caption.weight(.semibold)).foregroundStyle(SurferPalette.cyan)
+                    .lineLimit(1).frame(maxWidth: 112)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Active profile: \(browser.activeProfileName). Open profile controls.")
             if browser.isPrivateMode {
                 Label("Private", systemImage: "eye.slash.fill")
                     .font(.caption.weight(.semibold)).foregroundStyle(SurferPalette.mint)
@@ -233,10 +240,17 @@ struct GhostControlSheet: View {
     @Environment(BrowserStore.self) private var browser
     @Environment(\.dismiss) private var dismiss
     @State private var confirmClear = false
+    @State private var showingProfiles = false
 
     var body: some View {
         NavigationStack {
             List {
+                Section("Profile") {
+                    Label(browser.activeProfileName, systemImage: "person.crop.circle.fill")
+                    Button("Manage local profiles") { showingProfiles = true }
+                    Text("Each profile keeps its own bookmarks, history, settings, and website data on this device.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section("Protection") {
                     Label {
                         VStack(alignment: .leading, spacing: 3) {
@@ -298,25 +312,200 @@ struct GhostControlSheet: View {
             } message: {
                 Text("This clears cookies, cached files, and history. Bookmarks stay saved.")
             }
+            .sheet(isPresented: $showingProfiles) { ProfileManagerSheet() }
         }
         .tint(SurferPalette.cyan)
         .preferredColorScheme(.dark)
     }
 }
 
+struct ProfileManagerSheet: View {
+    @Environment(BrowserStore.self) private var browser
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedProfileID = BrowserProfile.defaultProfile.id
+    @State private var profileName = ""
+    @State private var editingProfileID: String?
+    @State private var showingNameEditor = false
+    @State private var pendingDelete: BrowserProfile?
+    @State private var showingDeleteConfirmation = false
+    @State private var pendingProfileID: String?
+    @State private var showingSwitchConfirmation = false
+    @State private var archivePassphrase = ""
+    @State private var exportDocument: ProfileArchiveDocument?
+    @State private var showingExporter = false
+    @State private var showingImporter = false
+    @State private var importData: Data?
+    @State private var importPassphrase = ""
+    @State private var importedProfileName = "Imported Profile"
+    @State private var archiveError: String?
+
+    private var selectedProfile: BrowserProfile {
+        browser.profiles.first { $0.id == selectedProfileID } ?? .defaultProfile
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Active profile") {
+                    Picker("Profile", selection: $selectedProfileID) {
+                        ForEach(browser.profiles) { profile in
+                            Text(profile.name).tag(profile.id)
+                        }
+                    }
+                    .onChange(of: selectedProfileID) { _, id in
+                        guard id != browser.activeProfileID else { return }
+                        if browser.tabs.contains(where: \.isPrivate) {
+                            pendingProfileID = id
+                            selectedProfileID = browser.activeProfileID
+                            showingSwitchConfirmation = true
+                        } else {
+                            _ = browser.switchProfile(to: id)
+                        }
+                    }
+                    .confirmationDialog("Switch profile and close private tabs?", isPresented: $showingSwitchConfirmation, titleVisibility: .visible) {
+                        Button("Switch Profile", role: .destructive) {
+                            if let pendingProfileID {
+                                _ = browser.switchProfile(to: pendingProfileID)
+                                selectedProfileID = pendingProfileID
+                            }
+                            pendingProfileID = nil
+                        }
+                        Button("Cancel", role: .cancel) { pendingProfileID = nil }
+                    } message: {
+                        Text("Regular tabs will stay in the old profile's saved session list and reopen if Restore last session is selected. Private tabs will close and their temporary website data will be discarded.")
+                    }
+                    Text("Profile data stays on this device. Switching profiles closes the current tabs and opens the selected profile.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Manage profiles") {
+                    Button { beginNameEdit(for: nil) } label: { Label("Create profile…", systemImage: "plus") }
+                    Button { beginNameEdit(for: selectedProfile) } label: { Label("Rename selected profile…", systemImage: "pencil") }
+                    Button(role: .destructive) {
+                        pendingDelete = selectedProfile
+                        showingDeleteConfirmation = true
+                    } label: { Label("Delete selected profile…", systemImage: "trash") }
+                    .disabled(selectedProfile.id == BrowserProfile.defaultProfile.id || selectedProfile.id == browser.activeProfileID)
+                    if selectedProfile.id == browser.activeProfileID && selectedProfile.id != BrowserProfile.defaultProfile.id {
+                        Text("Switch to another profile before deleting this one.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if selectedProfile.id == BrowserProfile.defaultProfile.id {
+                        Text("The Default profile cannot be deleted.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    SecureField("Archive passphrase (12+ characters)", text: $archivePassphrase)
+                        .textContentType(.password)
+                    Button("Export Selected Profile…") {
+                        do {
+                            exportDocument = ProfileArchiveDocument(data: try browser.exportProfileArchive(selectedProfile.id, passphrase: archivePassphrase))
+                            showingExporter = true
+                        } catch { archiveError = error.localizedDescription }
+                    }
+                    .disabled(archivePassphrase.count < 12)
+                    Button("Import Profile Archive…") { showingImporter = true }
+                    Text("Archives are encrypted. They include bookmarks, history, settings, and saved regular-tab URLs. Cookies and website storage are excluded. Import always creates a new profile.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if let importData {
+                        SecureField("Archive passphrase", text: $importPassphrase)
+                            .textContentType(.password)
+                        TextField("New profile name", text: $importedProfileName)
+                        Button("Decrypt and Create Profile") {
+                            do {
+                                _ = try browser.importProfileArchive(importData, passphrase: importPassphrase, named: importedProfileName)
+                                self.importData = nil
+                                importPassphrase = ""
+                                archiveError = nil
+                                selectedProfileID = browser.activeProfileID
+                            } catch { archiveError = error.localizedDescription }
+                        }
+                        .disabled(importPassphrase.isEmpty || importedProfileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("Cancel Import", role: .cancel) { self.importData = nil; importPassphrase = "" }
+                    }
+                    if let archiveError {
+                        Text(archiveError).font(.caption).foregroundStyle(.red)
+                    }
+                }
+                if let message = browser.lastError {
+                    Section { Text(message).font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+            .navigationTitle("Local Profiles")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+            .onAppear { selectedProfileID = browser.activeProfileID }
+            .alert(editingProfileID == nil ? "Create profile" : "Rename profile", isPresented: $showingNameEditor) {
+                TextField("Profile name", text: $profileName)
+                Button(editingProfileID == nil ? "Create" : "Save") {
+                    if let editingProfileID {
+                        _ = browser.renameProfile(editingProfileID, to: profileName)
+                    } else if browser.createProfile(named: profileName), let created = browser.profiles.first(where: { $0.name.caseInsensitiveCompare(profileName.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame }) {
+                        selectedProfileID = created.id
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Profile names must be unique and 1 to 40 characters.")
+            }
+            .confirmationDialog("Delete this profile and its saved website data?", isPresented: $showingDeleteConfirmation, titleVisibility: .visible, presenting: pendingDelete) { profile in
+                Button("Delete \(profile.name)", role: .destructive) {
+                    browser.deleteProfile(profile.id) { _ in
+                        selectedProfileID = browser.activeProfileID
+                    }
+                }
+                Button("Cancel", role: .cancel) { pendingDelete = nil }
+            } message: { profile in
+                Text("Bookmarks, history, settings, and cookies for \(profile.name) will be removed from this device. The Default profile stays available.")
+            }
+            .fileExporter(isPresented: $showingExporter, document: exportDocument, contentType: .data, defaultFilename: "Ghost-Surfer-Profile.gsp") { result in
+                if case .failure(let error) = result { archiveError = error.localizedDescription }
+                exportDocument = nil
+                archivePassphrase = ""
+            }
+            .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
+                do {
+                    guard let url = try result.get().first else { return }
+                    let hasAccess = url.startAccessingSecurityScopedResource()
+                    defer { if hasAccess { url.stopAccessingSecurityScopedResource() } }
+                    guard let fileSize = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { throw ProfileArchiveError.invalidArchive }
+                    guard fileSize <= 20 * 1024 * 1024 else { throw ProfileArchiveError.archiveTooLarge }
+                    importData = try Data(contentsOf: url)
+                    importPassphrase = ""
+                    importedProfileName = "\(selectedProfile.name) Copy"
+                    archiveError = nil
+                } catch { archiveError = error.localizedDescription }
+            }
+        }
+        .tint(SurferPalette.cyan)
+        .preferredColorScheme(.dark)
+    }
+
+    private func beginNameEdit(for profile: BrowserProfile?) {
+        editingProfileID = profile?.id
+        profileName = profile?.name ?? ""
+        showingNameEditor = true
+    }
+}
+
 struct LibrarySheet: View {
     @Environment(BrowserStore.self) private var browser
     @Environment(\.dismiss) private var dismiss
+    @State private var searchQuery = ""
 
     var body: some View {
         NavigationStack {
             Group {
-                let pages = browser.librarySelection == .bookmarks ? browser.bookmarks : browser.history
+                let allPages = browser.librarySelection == .bookmarks ? browser.bookmarks : browser.history
+                let pages = allPages.filter {
+                    searchQuery.isEmpty || $0.title.localizedCaseInsensitiveContains(searchQuery) ||
+                        $0.url.localizedCaseInsensitiveContains(searchQuery)
+                }
                 if pages.isEmpty {
                     ContentUnavailableView(
-                        browser.librarySelection.rawValue,
+                        allPages.isEmpty ? browser.librarySelection.rawValue : "No Matches",
                         systemImage: browser.librarySelection == .bookmarks ? "bookmark" : "clock",
-                        description: Text(browser.librarySelection == .bookmarks ? "Pages you save will appear here." : "Visited pages will appear here.")
+                        description: Text(allPages.isEmpty
+                            ? (browser.librarySelection == .bookmarks ? "Pages you save will appear here." : "Visited pages will appear here.")
+                            : "Try a different title or address.")
                     )
                 } else {
                     List(pages) { page in
@@ -327,10 +516,23 @@ struct LibrarySheet: View {
                             }
                             .padding(.vertical, 4)
                         }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) {
+                                if browser.librarySelection == .bookmarks {
+                                    browser.removeBookmark(page)
+                                } else {
+                                    browser.removeHistoryEntry(page)
+                                }
+                            } label: {
+                                Label(browser.librarySelection == .bookmarks ? "Remove Bookmark" : "Remove History",
+                                      systemImage: "trash")
+                            }
+                        }
                     }
                     .listStyle(.plain)
                 }
             }
+            .searchable(text: $searchQuery, prompt: "Search \(browser.librarySelection.rawValue.lowercased())")
             .navigationTitle(browser.librarySelection.rawValue)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -359,29 +561,39 @@ struct TabSwitcherSheet: View {
             ScrollView {
                 LazyVStack(spacing: 12) {
                     ForEach(browser.tabs) { tab in
-                        Button { browser.selectTab(tab.id); dismiss() } label: {
-                            VStack(alignment: .leading, spacing: 10) {
-                                HStack {
-                                    Image(systemName: tab.isPrivate ? "eye.slash" : "globe")
-                                        .foregroundStyle(SurferPalette.cyan)
-                                    Text(tab.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                    Spacer()
-                                    Button { browser.closeTab(tab.id) } label: {
-                                        Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(SurferPalette.muted)
-                                            .frame(width: 30, height: 30).contentShape(Rectangle())
+                        HStack(spacing: 8) {
+                            Button { browser.selectTab(tab.id); dismiss() } label: {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: tab.isPrivate ? "eye.slash" : "globe")
+                                            .foregroundStyle(SurferPalette.cyan)
+                                        Text(tab.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                        Spacer(minLength: 0)
                                     }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("Close tab")
+                                    Text(tab.displayedURL.isEmpty ? "New tab" : tab.displayedURL)
+                                        .font(.caption).foregroundStyle(SurferPalette.muted).lineLimit(1)
                                 }
-                                Text(tab.displayedURL.isEmpty ? "New tab" : tab.displayedURL)
-                                    .font(.caption).foregroundStyle(SurferPalette.muted).lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(14)
+                                .contentShape(RoundedRectangle(cornerRadius: 16))
                             }
-                            .padding(14)
-                            .background(tab.id == browser.selectedTabID ? SurferPalette.cyan.opacity(0.14) : SurferPalette.panel,
-                                        in: RoundedRectangle(cornerRadius: 16))
-                            .overlay(RoundedRectangle(cornerRadius: 16).stroke(tab.id == browser.selectedTabID ? SurferPalette.cyan.opacity(0.55) : .clear, lineWidth: 1))
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Select tab: \(tab.title)")
+                            .accessibilityValue(tab.id == browser.selectedTabID ? "Selected" : "")
+
+                            Button { browser.closeTab(tab.id) } label: {
+                                Image(systemName: "xmark")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(SurferPalette.muted)
+                                    .frame(width: 40, height: 40)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Close tab: \(tab.title)")
                         }
-                        .buttonStyle(.plain)
+                        .background(tab.id == browser.selectedTabID ? SurferPalette.cyan.opacity(0.14) : SurferPalette.panel,
+                                    in: RoundedRectangle(cornerRadius: 16))
+                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(tab.id == browser.selectedTabID ? SurferPalette.cyan.opacity(0.55) : .clear, lineWidth: 1))
                     }
                     Button { browser.createTab(); dismiss() } label: {
                         Label("New tab", systemImage: "plus")

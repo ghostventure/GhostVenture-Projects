@@ -10,6 +10,16 @@ updates_dir="${UPDATES_DIR:-$project_root/site/updates}"
 app_path="$derived_data/Build/Products/Release/Ghost Surfer.app"
 project_path="$project_root/macOS/GhostSurferMac.xcodeproj"
 
+# Local development builds may use ad-hoc signing. Public release builds must
+# use Developer ID identities and be notarized so users get a recognizable,
+# Gatekeeper-friendly installer.
+if [[ "${RELEASE_BUILD:-0}" == "1" ]]; then
+  if [[ -z "${APP_SIGN_IDENTITY:-}" || -z "${INSTALLER_SIGN_IDENTITY:-}" || -z "${NOTARY_PROFILE:-}" ]]; then
+    echo "Release builds require APP_SIGN_IDENTITY, INSTALLER_SIGN_IDENTITY, and NOTARY_PROFILE." >&2
+    exit 1
+  fi
+fi
+
 xcode_args=(
   -project "$project_path"
   -scheme GhostSurferMac
@@ -190,6 +200,15 @@ if [[ -n "${NOTARY_PROFILE:-}" ]]; then
   fi
   xcrun notarytool submit "$output_package" --keychain-profile "$NOTARY_PROFILE" --wait
   xcrun stapler staple "$output_package"
+  xcrun stapler validate "$output_package"
+fi
+
+if [[ "${RELEASE_BUILD:-0}" == "1" ]]; then
+  if ! pkgutil --check-signature "$output_package" | grep -Fq "${INSTALLER_SIGN_IDENTITY}"; then
+    echo "The installer package signature does not match INSTALLER_SIGN_IDENTITY." >&2
+    exit 1
+  fi
+  spctl --assess --type install --verbose=2 "$output_package"
 fi
 
 cp "$output_package" "$project_root/site/downloads/"
