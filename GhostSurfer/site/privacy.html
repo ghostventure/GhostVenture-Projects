@@ -24,31 +24,33 @@
     </header>
     <main class="shell legal-page">
       <section class="legal-hero">
-        <p class="eyebrow">Updated November 8, 2026</p>
+        <p class="eyebrow">Updated December 31, 2026</p>
         <h1>Privacy Policy</h1>
-        <p class="lead">This policy describes data handling for the website and the Windows, Linux, and macOS apps.</p>
+          <p class="lead">This policy describes data handling for the website and the currently published Windows, Linux, and macOS releases.</p>
       </section>
       <div class="legal-layout">
         <article class="legal-doc">
           <p class="notice">This policy is a practical operating document, not legal advice. Final compliance review should be done by a qualified professional if <span class="ghost-wordmark">Ghost Surfer</span> becomes a commercial product or collects user accounts, payments, analytics, or support tickets.</p>
           <h2>Summary</h2>
-          <p><span class="ghost-wordmark">Ghost Surfer</span> provides local-first desktop apps for Windows, Linux, and macOS. The static Firebase Hosting site provides information, checksums, platform downloads, and the macOS update feed. The current website does not include account registration, payment forms, newsletter signup, analytics scripts, advertising pixels, or contact forms.</p>
+          <p><span class="ghost-wordmark">Ghost Surfer</span> provides local-first desktop apps for Windows, Linux, and macOS. This policy covers those currently published releases. An iOS app project exists in the source repository, but it is not currently listed as a public download and is not covered by this policy. The static Firebase Hosting site provides information, checksums, platform downloads, and the macOS update feed. The current website does not include account registration, payment forms, newsletter signup, analytics scripts, advertising pixels, or contact forms.</p>
           <h2>Information We Collect</h2>
           <p>The website does not intentionally collect personal information directly from visitors. Firebase Hosting and internet infrastructure may process routine technical information such as IP address, request headers, browser type, URL requested, timestamps, and security logs as part of delivering the site.</p>
-          <p>The <span class="ghost-wordmark">Ghost Surfer</span> apps store browser data locally on the user's computer. On Linux, automatic update checks are enabled by default and contact GitHub's release API at startup. These requests expose an IP address and ordinary connection metadata to GitHub; the updater does not send browsing data. You can disable automatic checks in the app settings. Downloading and applying an update always require confirmation.</p>
+          <p>The apps store browser data in a local profile on the device, including bookmarks, settings, browsing history, cookies, and cache. The Mac app supports separate local profiles. Its optional passphrase-protected profile archives include bookmarks, history, settings, and saved regular-tab URLs, but exclude cookies and all WebKit website storage; the archive is written only to the location the user chooses. The Windows in-app download list is kept in memory for the current session; downloaded files remain in the location you choose. Windows does not run automatic release checks; update checks and downloads are started by the user from the browser's update controls or official release page. Those requests expose an IP address and ordinary connection metadata to the release service, but do not include browsing history, bookmarks, or page contents. On Linux, automatic update checks are enabled by default and contact GitHub's release API at startup. These requests expose an IP address and ordinary connection metadata to GitHub; the updater does not send browsing data. You can disable automatic checks in the app settings. Downloading and applying an update always require confirmation.</p>
+          <p>If the Windows app detects that its local browser-data integrity seal does not match, it saves a copy named <code>browser-data.tamper-backup.json</code> in the app data folder to aid recovery. The app displays a notice about that copy. Choosing <em>Clear browsing data</em> removes it; if the file cannot be removed, the app shows its location.</p>
           <p>On macOS, if you choose “Agree and Enable,” Sparkle periodically contacts the update feed to check for releases and may download signed app updates in the background. The request necessarily exposes an IP address and ordinary connection metadata to the hosting provider. Sparkle's request user-agent includes <span class="ghost-wordmark">Ghost Surfer</span> and Sparkle version information; anonymous system profiling is disabled. Sparkle does not send browser history, bookmarks, or page contents. If you decline, automatic checks and downloads stay off. You can enable or disable them from the <span class="ghost-wordmark">Ghost Surfer</span> menu. You can still check for updates manually.</p>
           <h2>Notice at Collection</h2>
-          <p>The current site does not ask visitors to submit personal information. If support email or another contact route is used outside the static website, any information sent by the user may be used to respond to that request, maintain records, and protect the service from abuse.</p>
+          <p>The current site does not ask visitors to submit personal information. If you email support, the message and ordinary email delivery metadata are received so we can respond and maintain a record of the request. Email is handled outside the static website. We do not currently state a fixed retention period for support messages; do not include passwords, payment details, government identifiers, or private files.</p>
           <h2>How Information Is Used</h2>
           <ul>
             <li>To deliver the website and download files.</li>
             <li>To maintain security, abuse prevention, and hosting reliability.</li>
-            <li>To allow the browser app to remember local bookmarks, settings, and recent browsing state.</li>
+            <li>To keep browser profile data, including bookmarks, settings, browsing history, cookies, and cache, on the device. The Windows download list is in-memory for the current session; downloaded files remain where the user saves them.</li>
+            <li>For Windows, when the user starts an update check or download from the browser or official release page; the browser does not automatically check for releases.</li>
             <li>On Linux, to check for newer releases at startup by default (unless disabled in app settings); downloading and applying an update require confirmation.</li>
             <li>On macOS, to deliver update checks and signed update downloads when automatic updates are enabled.</li>
           </ul>
           <h2>Sharing</h2>
-          <p><span class="ghost-wordmark">Ghost Surfer</span> does not sell personal information it receives through its website or apps. Firebase/Google infrastructure serves the website; Linux update checks use GitHub's release API, which receives the connection metadata described above. No third-party analytics or ad networks are intentionally installed on the current site. This does not describe data practices of websites you visit or optional third-party extensions; check their own privacy information.</p>
+          <p><span class="ghost-wordmark">Ghost Surfer</span> does not sell personal information it receives through its website or apps. Firebase/Google infrastructure serves the website; user-initiated Windows update requests and Linux automatic update checks contact GitHub release services, which receive the connection metadata described above. macOS update checks contact the hosted Sparkle feed when enabled. No third-party analytics or ad networks are intentionally installed on the current site. This does not describe data practices of websites you visit or optional third-party extensions; check their own privacy information.</p>
           <h2>Retention</h2>
           <p>Local browser data remains on the user's device until cleared by the user or by <span class="ghost-wordmark">Ghost Surfer</span>'s cleanup controls. Hosting logs and infrastructure records are handled by the hosting provider according to their operational policies.</p>
           <h2>Third-Party Browser Extensions</h2>
@@ -56,7 +58,7 @@
           <p><span class="ghost-wordmark">Ghost Surfer</span>'s cookie choices and site-permission controls do not guarantee that an extension cannot access or transmit data. <span class="ghost-wordmark">Ghost Surfer</span> does not define how an extension stores or retains information. Review an extension's source, publisher, requested permissions, and privacy information before enabling it. The Mac app does not include the desktop extension-import feature.</p>
           <h2>Your Choices</h2>
           <ul>
-            <li>Use <span class="ghost-wordmark">Ghost Surfer</span>'s clear data controls to remove local cookies, cache, history, saved cookie choices, and Ghost Guard alerts.</li>
+            <li>Use <span class="ghost-wordmark">Ghost Surfer</span>'s clear data controls to remove local cookies, cache, history, saved cookie choices, and Ghost Guard alerts. On Windows, this also removes any tamper-recovery copy of the browser profile. If that copy cannot be removed, the app gives its file location. Bookmarks and downloaded files are separate and are not removed by that action.</li>
             <li>On Windows and Linux, only import extensions from sources you trust; leave extensions disabled or remove them if you do not need them.</li>
             <li>Remove the installed app using your platform’s normal process; clearing browser data is a separate action.</li>
             <li>Do not download or use the software if you do not agree with this policy.</li>

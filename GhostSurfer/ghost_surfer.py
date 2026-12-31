@@ -5,6 +5,7 @@ import socket
 import sys
 import hashlib
 import hmac
+import uuid
 from pathlib import Path
 from urllib.parse import quote_plus
 
@@ -41,18 +42,21 @@ if TOR_ENDPOINT:
 
 os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", CHROMIUM_FLAGS)
 
-from PySide6.QtCore import QSize, QStandardPaths, Qt, QTimer, QUrl
+from PySide6.QtCore import QSize, QStandardPaths, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QFont, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
     QDockWidget,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFrame,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -65,10 +69,12 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSplitter,
     QStatusBar,
+    QSystemTrayIcon,
     QTabWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
+    QTextBrowser,
 )
 from PySide6.QtWebEngineCore import (
     QWebEngineDownloadRequest,
@@ -166,9 +172,11 @@ def same_site(host: str, top_domain: str) -> bool:
 
 
 class PrivacyInterceptor(QWebEngineUrlRequestInterceptor):
-    def __init__(self, window: "BrowserWindow") -> None:
+    def __init__(self, window: "BrowserWindow", temporary: bool = False, profile: QWebEngineProfile | None = None) -> None:
         super().__init__(window)
         self.window = window
+        self.temporary = temporary
+        self.profile = profile
 
     def interceptRequest(self, info) -> None:
         url = info.requestUrl()
@@ -182,15 +190,18 @@ class PrivacyInterceptor(QWebEngineUrlRequestInterceptor):
             return
 
         if any(part in host for part in TRACKER_HOST_PARTS):
-            self.window.blocked_count += 1
-            self.window.notify_spy_attempt(host, url.toString())
-            self.window.update_security_chips()
+            self.window.spy_attempt_signal.emit(
+                host,
+                "Known tracker request blocked",
+                not self.temporary,
+                info.firstPartyUrl().host().lower(),
+                self.profile,
+            )
             info.block(True)
             return
 
         if self.window.speed_mode and info.resourceType().name in {"ResourceTypeMedia", "ResourceTypePing"}:
-            self.window.blocked_count += 1
-            self.window.update_security_chips()
+            self.window.resource_blocked_signal.emit()
             info.block(True)
             return
 
@@ -281,6 +292,7 @@ def make_splash() -> QSplashScreen:
 class BrowserStore:
     def __init__(self) -> None:
         self.path = app_data_dir() / "browser-data.json"
+        self.tamper_backup_path = self.path.with_suffix(".tamper-backup.json")
         self.tamper_detected = False
         self.tamper_message = ""
         self.data = {
@@ -297,6 +309,9 @@ class BrowserStore:
                 "cookie_policy": "ask",
                 "theme": "Ghost Blue",
                 "zoom": 100,
+                "site_zoom": {},
+                "startup_page": "startpage",
+                "restore_session": [],
             },
         }
         self.load()
@@ -310,10 +325,9 @@ class BrowserStore:
             if isinstance(loaded, dict):
                 if loaded.get("_seal") and not self.verify_seal(loaded):
                     self.tamper_detected = True
-                    self.tamper_message = "Ghost Surfer detected that local browser settings were changed outside the app. Review privacy settings before browsing."
-                    backup = self.path.with_suffix(".tamper-backup.json")
+                    self.tamper_message = "Ghost Surfer detected that its local browser data changed outside the app. A recovery copy was saved in this device's app data folder. Review privacy settings before browsing; Clear browsing data removes that copy."
                     try:
-                        backup.write_text(json.dumps(loaded, indent=2), encoding="utf-8")
+                        self.tamper_backup_path.write_text(json.dumps(loaded, indent=2), encoding="utf-8")
                     except OSError:
                         pass
                     loaded.pop("_seal", None)
@@ -330,6 +344,9 @@ class BrowserStore:
                     "cookie_policy": "ask",
                     "theme": "Ghost Blue",
                     "zoom": 100,
+                    "site_zoom": {},
+                    "startup_page": "startpage",
+                    "restore_session": [],
                 }.items():
                     self.data["settings"].setdefault(key, value)
         except (OSError, json.JSONDecodeError):
@@ -352,6 +369,13 @@ class BrowserStore:
         self.data["_seal"] = self.seal_for()
         self.path.write_text(json.dumps(self.data, indent=2), encoding="utf-8")
 
+    def remove_tamper_backup(self) -> bool:
+        try:
+            self.tamper_backup_path.unlink(missing_ok=True)
+            return True
+        except OSError:
+            return False
+
     def add_history(self, title: str, url: str) -> None:
         if not url.startswith(("http://", "https://")):
             return
@@ -361,24 +385,36 @@ class BrowserStore:
         self.data["history"] = history[:100]
         self.save()
 
-    def add_bookmark(self, title: str, url: str) -> None:
+    def add_bookmark(self, title: str, url: str, folder: str = "Unfiled") -> str:
         if not url.startswith(("http://", "https://")):
-            return
-        if any(item.get("url") == url for item in self.data["bookmarks"]):
-            return
-        self.data["bookmarks"].insert(0, {"title": title or url, "url": url})
+            return "invalid"
+        folder = folder.strip() or "Unfiled"
+        existing = next((item for item in self.data["bookmarks"] if item.get("url") == url), None)
+        if existing:
+            changed = existing.get("folder", "Unfiled") != folder or existing.get("title") != (title or url)
+            if not changed:
+                return "unchanged"
+            existing["folder"] = folder
+            existing["title"] = title or url
+            self.data["bookmarks"].remove(existing)
+            self.data["bookmarks"].insert(0, existing)
+            self.save()
+            return "updated"
+        self.data["bookmarks"].insert(0, {"title": title or url, "url": url, "folder": folder})
         self.data["bookmarks"] = self.data["bookmarks"][:100]
         self.save()
+        return "added"
 
 
 class BrowserPage(QWebEnginePage):
-    def __init__(self, window: "BrowserWindow", profile: QWebEngineProfile) -> None:
+    def __init__(self, window: "BrowserWindow", profile: QWebEngineProfile, temporary: bool = False) -> None:
         super().__init__(profile, window)
         self.window = window
+        self.temporary = temporary
         self.featurePermissionRequested.connect(self.handle_permission_request)
 
     def createWindow(self, _type: QWebEnginePage.WebWindowType) -> "BrowserPage":
-        tab = self.window.add_tab("about:blank", switch=True)
+        tab = self.window.add_tab("about:blank", switch=True, temporary=self.temporary, profile=self.profile())
         return tab.page()
 
     def handle_permission_request(self, origin: QUrl, feature: QWebEnginePage.Feature) -> None:
@@ -395,16 +431,24 @@ class BrowserPage(QWebEnginePage):
         }
         if feature in denied_features:
             self.setFeaturePermission(origin, feature, QWebEnginePage.PermissionPolicy.PermissionDeniedByUser)
-            self.window.notify_spy_attempt(origin.host().lower(), f"Permission request blocked: {feature.name}")
+            self.window.notify_spy_attempt(
+                origin.host().lower(),
+                f"Permission request blocked: {feature.name}",
+                persist=not self.temporary,
+                site_host=origin.host().lower(),
+                temporary_profile=self.profile(),
+            )
             return
         self.setFeaturePermission(origin, feature, QWebEnginePage.PermissionPolicy.PermissionDeniedByUser)
 
 
 class BrowserTab(QWebEngineView):
-    def __init__(self, window: "BrowserWindow") -> None:
+    def __init__(self, window: "BrowserWindow", profile: QWebEngineProfile, temporary: bool = False) -> None:
         super().__init__(window)
         self.window = window
-        self.setPage(BrowserPage(window, window.profile))
+        self.profile = profile
+        self.is_temporary = temporary
+        self.setPage(BrowserPage(window, profile, temporary=temporary))
         self.settings().setAttribute(QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True)
         self.loadStarted.connect(window.on_load_started)
         self.loadProgress.connect(window.on_load_progress)
@@ -423,6 +467,9 @@ class BrowserTab(QWebEngineView):
 
 
 class BrowserWindow(QMainWindow):
+    spy_attempt_signal = Signal(str, str, bool, str, object)
+    resource_blocked_signal = Signal()
+
     def __init__(self) -> None:
         super().__init__()
         self.store = BrowserStore()
@@ -432,18 +479,31 @@ class BrowserWindow(QMainWindow):
         self.settings_data = self.store.data["settings"]
         self.speed_mode = bool(self.settings_data.get("speed_mode", True))
         self.zoom_level = int(self.settings_data.get("zoom", 100))
+        self.settings_data.setdefault("site_zoom", {})
         self.pending_cookie_prompts = set()
         self.cookie_prompt_queue = []
         self.active_cookie_prompt = None
+        self.pending_privacy_alerts = []
         self.notified_spy_hosts = set()
+        self._site_data_purge_domain = ""
+        self._site_data_purge_timer = QTimer(self)
+        self._site_data_purge_timer.setSingleShot(True)
+        self._site_data_purge_timer.setInterval(2000)
+        self._site_data_purge_timer.timeout.connect(self.finish_site_data_purge)
         self.profile = QWebEngineProfile.defaultProfile()
+        self.spy_attempt_signal.connect(self.notify_spy_attempt)
+        self.resource_blocked_signal.connect(self.record_resource_block)
         self.profile.setPersistentStoragePath(str(app_data_dir() / "web-profile"))
         self.profile.setCachePath(str(app_data_dir() / "web-cache"))
         self.profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.AllowPersistentCookies)
         self.profile.cookieStore().setCookieFilter(self.cookie_filter)
-        self.privacy_interceptor = PrivacyInterceptor(self)
+        self.profile.cookieStore().cookieAdded.connect(self.purge_site_cookie_if_requested)
+        self.privacy_interceptor = PrivacyInterceptor(self, profile=self.profile)
         self.profile.setUrlRequestInterceptor(self.privacy_interceptor)
         self.profile.downloadRequested.connect(self.handle_download)
+        self.temporary_profiles: set[QWebEngineProfile] = set()
+        self.temporary_spy_alerts: list[dict] = []
+        self.tray_icon: QSystemTrayIcon | None = None
 
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(QIcon(ghost_icon_pixmap(128)))
@@ -459,6 +519,8 @@ class BrowserWindow(QMainWindow):
         self.tabs.setTabsClosable(True)
         self.tabs.currentChanged.connect(self.sync_current_tab)
         self.tabs.tabCloseRequested.connect(self.close_tab)
+        self.tabs.tabBar().setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tabs.tabBar().customContextMenuRequested.connect(self.open_tab_context_menu)
 
         self.address = QLineEdit()
         self.address.setPlaceholderText("Type a site, search, or paste a URL")
@@ -491,7 +553,20 @@ class BrowserWindow(QMainWindow):
 
         self.build_shell()
         self.build_control_center()
-        self.add_tab(HOME_URL, switch=True)
+        self.build_system_tray()
+        startup_page = self.settings_data.get("startup_page", "startpage")
+        restore_urls = self.settings_data.get("restore_session", []) if startup_page == "restore" else []
+        if isinstance(restore_urls, list):
+            for url in restore_urls[:30]:
+                if not isinstance(url, str):
+                    continue
+                parsed = QUrl(url)
+                if parsed.isValid() and parsed.scheme().lower() in {"http", "https"} and parsed.host():
+                    self.add_tab(parsed.toString(), switch=False)
+            if self.tabs.count():
+                self.tabs.setCurrentIndex(0)
+        if not self.tabs.count():
+            self.add_tab("about:blank" if startup_page == "blank" else HOME_URL, switch=True)
         self.apply_engine_settings()
         self.apply_style()
         if self.store.tamper_detected:
@@ -514,9 +589,10 @@ class BrowserWindow(QMainWindow):
         self.cookie_deny_btn.setObjectName("noticeDenyButton")
         self.cookie_deny_btn.clicked.connect(lambda: self.resolve_cookie_notice(False))
         notice_layout.addWidget(self.cookie_deny_btn)
-        self.cookie_allow_all_btn = QPushButton("Allow all sites")
-        self.cookie_allow_all_btn.setObjectName("noticeDismissButton")
+        self.cookie_allow_all_btn = QPushButton("Allow first-party cookies on all sites")
+        self.cookie_allow_all_btn.setObjectName("noticeGlobalPolicyButton")
         self.cookie_allow_all_btn.clicked.connect(self.allow_all_first_party_cookies)
+        self.cookie_allow_all_btn.setToolTip("Change the global cookie policy to allow first-party cookies on every site")
         notice_layout.addWidget(self.cookie_allow_all_btn)
         self.notice_dismiss_btn = QPushButton("Dismiss")
         self.notice_dismiss_btn.setObjectName("noticeDismissButton")
@@ -551,9 +627,10 @@ class BrowserWindow(QMainWindow):
         self.reload_btn = self.rail_button("Reload", self.style().standardIcon(self.style().StandardPixmap.SP_BrowserReload), self.reload_page)
         self.home_btn = self.rail_button("Home", self.style().standardIcon(self.style().StandardPixmap.SP_DesktopIcon), self.go_home)
         self.new_btn = self.rail_button("New tab", self.style().standardIcon(self.style().StandardPixmap.SP_FileDialogNewFolder), lambda: self.add_tab(HOME_URL, True))
+        self.temporary_btn = self.rail_button("Temporary session", self.style().standardIcon(self.style().StandardPixmap.SP_DialogResetButton), lambda: self.open_temporary_session())
         self.bookmark_btn = self.rail_button("Bookmark", self.style().standardIcon(self.style().StandardPixmap.SP_DialogSaveButton), self.bookmark_current)
         self.library_btn = self.rail_button("Library", self.style().standardIcon(self.style().StandardPixmap.SP_DirOpenIcon), self.open_library_menu)
-        self.clear_btn = self.rail_button("Clear ghost data", self.style().standardIcon(self.style().StandardPixmap.SP_DialogResetButton), self.clear_ghost_data)
+        self.clear_btn = self.rail_button("Clear ghost data", self.style().standardIcon(self.style().StandardPixmap.SP_DialogResetButton), lambda: self.clear_ghost_data(confirm=True))
         self.tor_btn = self.rail_button("Tor check", self.style().standardIcon(self.style().StandardPixmap.SP_DriveNetIcon), self.open_tor_check)
         self.dashboard_btn = self.rail_button("Dashboard", self.style().standardIcon(self.style().StandardPixmap.SP_ComputerIcon), self.open_dashboard)
         self.control_btn = self.rail_button("Control center", self.style().standardIcon(self.style().StandardPixmap.SP_FileDialogDetailedView), self.toggle_control_center)
@@ -564,6 +641,7 @@ class BrowserWindow(QMainWindow):
             self.reload_btn,
             self.home_btn,
             self.new_btn,
+            self.temporary_btn,
             self.bookmark_btn,
             self.library_btn,
             self.clear_btn,
@@ -595,7 +673,7 @@ class BrowserWindow(QMainWindow):
         brand_stack.setSpacing(1)
         brand_lockup = QLabel("Ghost Surfer")
         brand_lockup.setObjectName("brandLockup")
-        brand_subtitle = QLabel("Private browsing  |  Ghost Guard")
+        brand_subtitle = QLabel("Privacy controls  |  Ghost Guard")
         brand_subtitle.setObjectName("brandSubtitle")
         brand_stack.addWidget(brand_lockup)
         brand_stack.addWidget(brand_subtitle)
@@ -616,6 +694,16 @@ class BrowserWindow(QMainWindow):
         launch.setObjectName("openButton")
         launch.clicked.connect(self.navigate_from_address)
         command_row.addWidget(launch, 0)
+        find_page = QPushButton("Find")
+        find_page.setObjectName("panelButton")
+        find_page.setToolTip("Find text on this page (Ctrl+F)")
+        find_page.clicked.connect(self.show_find_bar)
+        command_row.addWidget(find_page, 0)
+        search_tabs = QPushButton("Tabs")
+        search_tabs.setObjectName("panelButton")
+        search_tabs.setToolTip("Search open tabs (Ctrl+Shift+A)")
+        search_tabs.clicked.connect(self.open_tab_search)
+        command_row.addWidget(search_tabs, 0)
         dock_layout.addLayout(command_row)
 
         status_deck = QFrame()
@@ -633,6 +721,34 @@ class BrowserWindow(QMainWindow):
         dock_layout.addWidget(status_deck)
 
         content_layout.addWidget(dock)
+        find_bar = QFrame()
+        find_bar.setObjectName("findBar")
+        find_layout = QHBoxLayout(find_bar)
+        find_layout.setContentsMargins(8, 4, 8, 4)
+        self.find_input = QLineEdit()
+        self.find_input.setPlaceholderText("Find on this page")
+        self.find_feedback = QLabel()
+        self.find_feedback.setObjectName("mutedLabel")
+        self.find_timer = QTimer(self)
+        self.find_timer.setSingleShot(True)
+        self.find_timer.setInterval(120)
+        self.find_timer.timeout.connect(self.find_in_page)
+        self.find_input.textChanged.connect(lambda _text: self.find_timer.start())
+        self.find_input.returnPressed.connect(lambda: self.find_in_page(backward=False))
+        previous_match = QPushButton("↑")
+        previous_match.setToolTip("Previous match")
+        previous_match.clicked.connect(lambda: self.find_in_page(backward=True))
+        next_match = QPushButton("↓")
+        next_match.setToolTip("Next match")
+        next_match.clicked.connect(lambda: self.find_in_page(backward=False))
+        close_find = QPushButton("×")
+        close_find.setToolTip("Close find bar")
+        close_find.clicked.connect(self.close_find_bar)
+        for widget in (self.find_input, self.find_feedback, previous_match, next_match, close_find):
+            find_layout.addWidget(widget)
+        content_layout.addWidget(find_bar)
+        self.find_bar = find_bar
+        self.find_bar.hide()
         content_layout.addWidget(self.tabs, 1)
 
         split = QSplitter()
@@ -649,16 +765,415 @@ class BrowserWindow(QMainWindow):
         shortcuts = (
             ("Ctrl+L", self.focus_address),
             ("Ctrl+T", lambda: self.add_tab(HOME_URL, switch=True)),
+            ("Ctrl+Shift+N", self.open_temporary_session),
             ("Ctrl+W", lambda: self.close_tab(self.tabs.currentIndex())),
             ("Ctrl+Shift+T", self.reopen_closed_tab),
             ("Ctrl+R", self.reload_page),
             ("Ctrl+D", self.bookmark_current),
             ("Ctrl+J", self.open_download_manager),
-            ("Escape", self.stop_loading),
+            ("Ctrl+F", self.show_find_bar),
+            ("Ctrl+Shift+A", self.open_tab_search),
+            ("Ctrl+Shift+R", self.open_reading_mode),
+            ("Escape", self.handle_escape),
         )
         for sequence, callback in shortcuts:
             shortcut = QShortcut(QKeySequence(sequence), self)
             shortcut.activated.connect(callback)
+
+    def show_find_bar(self) -> None:
+        self.find_bar.show()
+        self.find_input.setFocus()
+        self.find_input.selectAll()
+
+    def handle_escape(self) -> None:
+        if self.find_bar.isVisible():
+            self.close_find_bar()
+        else:
+            self.stop_loading()
+
+    def close_find_bar(self) -> None:
+        self.find_timer.stop()
+        tab = self.current_tab()
+        if tab:
+            tab.findText("")
+        self.find_input.clear()
+        self.find_timer.stop()
+        self.find_feedback.clear()
+        self.find_bar.hide()
+        self.address.setFocus()
+
+    def find_in_page(self, _text: str = "", backward: bool = False) -> None:
+        tab = self.current_tab()
+        if not tab:
+            return
+        query = self.find_input.text()
+        if not query:
+            tab.findText("")
+            self.find_feedback.clear()
+            return
+        flags = QWebEnginePage.FindFlag.FindBackward if backward else QWebEnginePage.FindFlag(0)
+        self.find_feedback.setText("Searching…")
+
+        def report_result(found: bool) -> None:
+            if tab is not self.current_tab() or query != self.find_input.text():
+                return
+            self.find_feedback.setText("Match found" if found else "No match")
+
+        tab.findText(query, flags, report_result)
+
+    def open_tab_search(self) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Search Tabs")
+        dialog.setMinimumSize(520, 380)
+        layout = QVBoxLayout(dialog)
+        search = QLineEdit()
+        search.setPlaceholderText("Filter open tabs by title or address")
+        listing = QListWidget()
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Open | QDialogButtonBox.StandardButton.Cancel)
+        open_button = buttons.button(QDialogButtonBox.StandardButton.Open)
+        layout.addWidget(search)
+        layout.addWidget(listing, 1)
+        layout.addWidget(buttons)
+
+        def refresh() -> None:
+            listing.clear()
+            needle = search.text().strip().casefold()
+            for index in range(self.tabs.count()):
+                tab = self.tabs.widget(index)
+                if not isinstance(tab, BrowserTab):
+                    continue
+                title = self.tabs.tabText(index) or "New tab"
+                url = self.display_url(tab.url())
+                if needle and needle not in f"{title} {url}".casefold():
+                    continue
+                item = QListWidgetItem(f"{title}  —  {url}")
+                item.setData(Qt.ItemDataRole.UserRole, index)
+                listing.addItem(item)
+            if listing.count():
+                listing.setCurrentRow(0)
+            open_button.setEnabled(listing.count() > 0)
+
+        def open_selected() -> None:
+            item = listing.currentItem()
+            if item:
+                self.tabs.setCurrentIndex(int(item.data(Qt.ItemDataRole.UserRole)))
+                dialog.accept()
+
+        search.textChanged.connect(refresh)
+        listing.itemDoubleClicked.connect(lambda _item: open_selected())
+        buttons.accepted.connect(open_selected)
+        buttons.rejected.connect(dialog.reject)
+        refresh()
+        search.setFocus()
+        dialog.exec()
+
+    def open_reading_mode(self) -> None:
+        tab = self.current_tab()
+        if not tab:
+            return
+        tab.page().runJavaScript("(() => { const node = document.querySelector('article, main, [role=main]') || document.body; return node ? node.innerText : ''; })()",
+                                 self.show_reading_dialog)
+
+    def show_reading_dialog(self, text: str) -> None:
+        content = str(text or "").strip()
+        if not content:
+            QMessageBox.information(self, "Reading mode", "No readable page text was found.")
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Reading Mode")
+        dialog.resize(760, 720)
+        layout = QVBoxLayout(dialog)
+        reader = QTextBrowser()
+        reader.setOpenExternalLinks(False)
+        reader.setStyleSheet("QTextBrowser { background: #f7f5ef; color: #20242a; border: 0; padding: 26px; font-size: 17px; }")
+        safe = html.escape(content).replace("\n", "<br>")
+        reader.setHtml(f'<html><body style="max-width:720px;margin:20px auto;font-family:Georgia,serif;line-height:1.7">{safe}</body></html>')
+        layout.addWidget(reader)
+        dialog.exec()
+
+    def site_for_tab(self, tab: BrowserTab | None) -> str:
+        if not tab:
+            return ""
+        url = tab.url()
+        if url.scheme().lower() not in {"http", "https"}:
+            return ""
+        host = url.host().lower()
+        if not host:
+            return ""
+        return registrable_domain(host) or host
+
+    def set_startup_page(self, _index: int = -1) -> None:
+        self.settings_data["startup_page"] = self.startup_combo.currentData()
+        self.store.save()
+        self.status.showMessage("Startup page preference saved for next launch", 3000)
+
+    def save_zoom_for_current_site(self) -> None:
+        domain = self.site_for_tab(self.current_tab())
+        if not domain:
+            self.status.showMessage("Open a website to save a site-specific zoom level", 3000)
+            return
+        current = self.current_tab()
+        zoom = round(current.zoomFactor() * 100) if current else self.zoom_level
+        self.settings_data.setdefault("site_zoom", {})[domain] = zoom
+        self.store.save()
+        self.refresh_current_site_controls()
+        self.status.showMessage(f"Zoom saved for {domain}", 2500)
+
+    def reset_zoom_for_current_site(self) -> None:
+        domain = self.site_for_tab(self.current_tab())
+        self.settings_data.setdefault("site_zoom", {}).pop(domain, None)
+        self.store.save()
+        self.apply_engine_settings()
+        self.refresh_current_site_controls()
+        self.status.showMessage(f"Site zoom reset for {domain or 'this page'}", 2500)
+
+    def refresh_current_site_controls(self) -> None:
+        if not hasattr(self, "current_site_label"):
+            return
+        tab = self.current_tab()
+        domain = self.site_for_tab(tab)
+        if not domain:
+            self.current_site_label.setText("Open a website to manage its privacy settings.")
+            self.site_privacy_summary.setText("No website protections to report for this page.")
+            self.refresh_site_alert_list("")
+            self.allow_site_cookies_btn.setEnabled(False)
+            self.block_site_cookies_btn.setEnabled(False)
+            if hasattr(self, "zoom_combo"):
+                self.zoom_combo.blockSignals(True)
+                self.zoom_combo.setCurrentText(f"{self.zoom_level}%")
+                self.zoom_combo.blockSignals(False)
+            return
+        decision = self.store.data.get("cookie_permissions", {}).get(domain, "ask")
+        if tab and tab.is_temporary:
+            self.current_site_label.setText(f"{domain} · first-party cookies stay in temporary memory")
+        else:
+            self.current_site_label.setText(f"{domain} · first-party cookies: {decision}")
+        policy = self.settings_data.get("cookie_policy", "ask")
+        cookie_policy = decision if decision in {"allow", "deny"} else policy
+        cookie_choice = {
+            "allow": "allow first-party cookies",
+            "deny": "block first-party cookies",
+            "ask": "ask before first-party cookies",
+        }.get(cookie_policy, "ask before first-party cookies")
+        protections = [
+            f"Connection: {'HTTPS' if tab.url().scheme().lower() == 'https' else 'HTTP'}",
+            f"Cookies: {cookie_choice}; third-party cookie requests are blocked",
+            "Known tracker filter: on",
+            "Sensitive site permissions: blocked",
+        ]
+        if self.speed_mode:
+            protections.append("Speed Mode also blocks media and ping requests")
+        tor_state = "endpoint detected" if TOR_ENDPOINT else "no endpoint detected"
+        protections.append(f"Local Tor endpoint at startup: {tor_state}")
+        if tab and tab.is_temporary:
+            protections[1] = "Cookies: first-party allowed in temporary memory; third-party blocked"
+            protections.append("Cookies, cache, and history disappear when temporary tabs close")
+            protections.append("Downloaded files remain in the folder you chose")
+        self.site_privacy_summary.setText("Protection snapshot\n" + "\n".join(f"• {item}" for item in protections))
+        self.refresh_site_alert_list(domain)
+        self.allow_site_cookies_btn.setEnabled(not (tab and tab.is_temporary))
+        self.block_site_cookies_btn.setEnabled(not (tab and tab.is_temporary))
+        zoom = int(self.settings_data.get("site_zoom", {}).get(domain, self.zoom_level))
+        if hasattr(self, "zoom_combo"):
+            self.zoom_combo.blockSignals(True)
+            self.zoom_combo.setCurrentText(f"{zoom}%")
+            self.zoom_combo.blockSignals(False)
+
+    def refresh_site_alert_list(self, domain: str) -> None:
+        if not hasattr(self, "site_alerts_list"):
+            return
+        self.site_alerts_list.clear()
+        self.remove_site_alert_btn.setEnabled(False)
+        self.clear_site_alerts_btn.setEnabled(False)
+        if not domain:
+            self.site_alerts_list.addItem("Open a website to see its recent blocks.")
+            return
+
+        tab = self.current_tab()
+        temporary_profile_id = id(tab.profile) if tab and tab.is_temporary else None
+        entries: list[tuple[str, dict]] = []
+        if temporary_profile_id is None:
+            for entry in self.store.data.get("spy_alerts", []):
+                if entry.get("site") == domain:
+                    entries.append(("persistent", entry))
+        else:
+            for entry in self.temporary_spy_alerts:
+                if entry.get("profile_id") == temporary_profile_id and entry.get("site") == domain:
+                    entries.append(("temporary", entry))
+
+        if not entries:
+            self.site_alerts_list.addItem("No recent blocks recorded for this site.")
+            return
+
+        for source, entry in entries[:8]:
+            host = entry.get("host") or entry.get("site", "unknown host")
+            detail = entry.get("detail", "Blocked by Ghost Guard")
+            item = QListWidgetItem(f"{host} — {detail}")
+            item.setToolTip(f"{host}\n{detail}\nAccess was blocked by Ghost Surfer.")
+            item.setData(Qt.ItemDataRole.UserRole, (source, entry.get("id"), entry))
+            self.site_alerts_list.addItem(item)
+        self.remove_site_alert_btn.setEnabled(True)
+        self.clear_site_alerts_btn.setEnabled(True)
+
+    def remove_selected_site_alert(self) -> None:
+        item = self.site_alerts_list.currentItem() if hasattr(self, "site_alerts_list") else None
+        if not item:
+            self.status.showMessage("Select a local alert entry to remove", 2800)
+            return
+        data = item.data(Qt.ItemDataRole.UserRole)
+        if not isinstance(data, tuple) or len(data) != 3:
+            return
+        source, alert_id, selected = data
+        if source == "temporary":
+            self.temporary_spy_alerts = [
+                alert for alert in self.temporary_spy_alerts
+                if (alert.get("id") != alert_id if alert_id else alert != selected)
+            ]
+        else:
+            alerts = self.store.data.get("spy_alerts", [])
+            for index, alert in enumerate(alerts):
+                if (alert_id and alert.get("id") == alert_id) or (not alert_id and alert == selected):
+                    del alerts[index]
+                    break
+            self.store.data["spy_alerts"] = alerts
+            self.store.save()
+            self.refresh_lists()
+        self.refresh_current_site_controls()
+        self.status.showMessage("Local alert entry removed; website data was not changed", 3500)
+
+    def clear_current_site_alerts(self) -> None:
+        domain = self.site_for_tab(self.current_tab())
+        if not domain:
+            return
+        tab = self.current_tab()
+        profile_id = id(tab.profile) if tab and tab.is_temporary else None
+        if profile_id is None:
+            alerts = self.store.data.get("spy_alerts", [])
+            self.store.data["spy_alerts"] = [entry for entry in alerts if entry.get("site") != domain]
+        else:
+            self.temporary_spy_alerts = [
+                entry for entry in self.temporary_spy_alerts
+                if not (entry.get("profile_id") == profile_id and entry.get("site") == domain)
+            ]
+        if profile_id is None:
+            self.store.save()
+            self.refresh_lists()
+        self.refresh_current_site_controls()
+        if profile_id is not None:
+            self.status.showMessage("Temporary alert entries cleared from memory; saved browsing data was not changed", 4500)
+        else:
+            self.status.showMessage("Local Ghost Guard entries cleared for this site; cookies, history, and cache were not changed", 4500)
+
+    def set_current_site_cookie_permission(self, decision: str) -> None:
+        domain = self.site_for_tab(self.current_tab())
+        if not domain:
+            return
+        self.store.data.setdefault("cookie_permissions", {})[domain] = decision
+        self.store.save()
+        self.refresh_current_site_controls()
+        self.update_security_chips()
+        label = "allowed" if decision == "allow" else "blocked"
+        self.status.showMessage(f"First-party cookies {label} for {domain}", 3000)
+
+    def clear_current_site_data(self) -> None:
+        tab = self.current_tab()
+        domain = self.site_for_tab(tab)
+        if not domain:
+            self.status.showMessage("Open a website to clear its data", 3000)
+            return
+        site_host = tab.url().host().lower() if tab else ""
+        if tab and tab.is_temporary:
+            answer = QMessageBox.question(
+                self,
+                "Clear temporary session data?",
+                f"Remove temporary cookies and cached files for this session, plus local and session storage for {site_host}? No saved profile choice will change.",
+                QMessageBox.StandardButton.Cancel | QMessageBox.StandardButton.Yes,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            tab.profile.cookieStore().deleteAllCookies()
+            tab.profile.clearHttpCache()
+            script = "try{localStorage.clear();sessionStorage.clear();}catch(e){};try{indexedDB.databases().then(ds=>ds.forEach(d=>indexedDB.deleteDatabase(d.name)));}catch(e){};"
+            tab.page().runJavaScript(script)
+            self.status.showMessage("Temporary session cookies and cache cleared; local data for this page was requested for removal", 5500)
+            return
+        answer = QMessageBox.question(
+            self, "Clear site data?",
+            f"Remove Ghost Surfer's saved cookie choice and matching cookies for {domain}, plus local/session storage for this page origin ({site_host}). The shared HTTP cache and storage for closed subdomains are not cleared.",
+            QMessageBox.StandardButton.Cancel | QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.store.data.setdefault("cookie_permissions", {}).pop(domain, None)
+        self.store.save()
+        self._site_data_purge_domain = domain
+        self.profile.cookieStore().loadAllCookies()
+        self._site_data_purge_timer.start()
+        if tab:
+            script = "try{localStorage.clear();sessionStorage.clear();}catch(e){};try{indexedDB.databases().then(ds=>ds.forEach(d=>indexedDB.deleteDatabase(d.name)));}catch(e){};"
+            tab.page().runJavaScript(script)
+        self.refresh_current_site_controls()
+        self.status.showMessage("Site-data removal was requested. Shared cache and storage for closed subdomains are retained.", 5500)
+
+    def purge_site_cookie_if_requested(self, cookie) -> None:
+        domain = self._site_data_purge_domain
+        if not domain:
+            return
+        self._site_data_purge_timer.start()
+        raw = cookie.domain()
+        cookie_domain = raw.decode("utf-8", "ignore") if isinstance(raw, bytes) else str(raw)
+        cookie_domain = cookie_domain.lstrip(".").lower()
+        if cookie_domain == domain or cookie_domain.endswith("." + domain):
+            try:
+                self.profile.cookieStore().deleteCookie(cookie)
+            except (RuntimeError, TypeError):
+                pass
+
+    def finish_site_data_purge(self) -> None:
+        self._site_data_purge_domain = ""
+
+    def open_tab_context_menu(self, point) -> None:
+        index = self.tabs.tabBar().tabAt(point)
+        if index < 0:
+            return
+        menu = QMenu(self)
+        menu.addAction("Duplicate tab", lambda: self.duplicate_tab(index))
+        menu.addAction("Close tab", lambda: self.close_tab(index))
+        menu.addAction("Close other tabs", self.close_other_tabs)
+        menu.exec(self.tabs.tabBar().mapToGlobal(point))
+
+    def duplicate_tab(self, index: int) -> None:
+        tab = self.tabs.widget(index)
+        if isinstance(tab, BrowserTab):
+            self.add_tab(
+                self.display_url(tab.url()),
+                switch=True,
+                temporary=tab.is_temporary,
+                profile=tab.profile if tab.is_temporary else None,
+            )
+
+    def open_bookmark_context_menu(self, point) -> None:
+        item = self.bookmark_list.itemAt(point)
+        if not item:
+            return
+        menu = QMenu(self)
+        menu.addAction("Open", lambda: self.navigate(self.current_tab(), item.data(Qt.ItemDataRole.UserRole)))
+        menu.addAction("Move to folder…", lambda: self.move_bookmark_to_folder(item))
+        menu.exec(self.bookmark_list.mapToGlobal(point))
+
+    def move_bookmark_to_folder(self, item: QListWidgetItem) -> None:
+        url = item.data(Qt.ItemDataRole.UserRole)
+        bookmark = next((entry for entry in self.store.data.get("bookmarks", []) if entry.get("url") == url), None)
+        if not bookmark:
+            return
+        folders = sorted({entry.get("folder", "Unfiled") for entry in self.store.data.get("bookmarks", [])} | {"Unfiled"})
+        folder, ok = QInputDialog.getItem(self, "Bookmark Folder", "Choose or type a folder:", folders, editable=True)
+        if ok and folder.strip():
+            bookmark["folder"] = folder.strip()
+            self.store.save()
+            self.refresh_lists()
+
 
     def rail_button(self, tip: str, icon: QIcon, callback) -> QToolButton:
         button = QToolButton()
@@ -705,6 +1220,49 @@ class BrowserWindow(QMainWindow):
         status_layout.addWidget(self.tor_status, 4, 0)
         layout.addWidget(status_group)
 
+        site_group = QGroupBox("Current Site")
+        site_layout = QVBoxLayout(site_group)
+        self.current_site_label = QLabel("Open a website to manage its privacy settings.")
+        self.current_site_label.setWordWrap(True)
+        site_layout.addWidget(self.current_site_label)
+        self.site_privacy_summary = QLabel("Site protections appear here when a website is open.")
+        self.site_privacy_summary.setWordWrap(True)
+        self.site_privacy_summary.setObjectName("privacySummary")
+        site_layout.addWidget(self.site_privacy_summary)
+        site_layout.addWidget(QLabel("Recent blocks for this site"))
+        self.site_alerts_list = QListWidget()
+        self.site_alerts_list.setAccessibleName("Recent blocked requests for the current site")
+        self.site_alerts_list.setMaximumHeight(118)
+        self.site_alerts_list.setToolTip("Only requests blocked by Ghost Surfer are listed here; this is not a complete tracker audit.")
+        site_layout.addWidget(self.site_alerts_list)
+        site_alerts_note = QLabel("Listed requests were blocked before access. This local log is not a complete list of everything the site loads; removing entries only clears this log.")
+        site_alerts_note.setWordWrap(True)
+        site_alerts_note.setObjectName("mutedLabel")
+        site_layout.addWidget(site_alerts_note)
+        site_alert_actions = QHBoxLayout()
+        self.remove_site_alert_btn = QPushButton("Remove selected alert")
+        self.remove_site_alert_btn.setObjectName("panelButton")
+        self.remove_site_alert_btn.clicked.connect(self.remove_selected_site_alert)
+        self.clear_site_alerts_btn = QPushButton("Clear site alerts")
+        self.clear_site_alerts_btn.setObjectName("panelButton")
+        self.clear_site_alerts_btn.clicked.connect(self.clear_current_site_alerts)
+        site_alert_actions.addWidget(self.remove_site_alert_btn)
+        site_alert_actions.addWidget(self.clear_site_alerts_btn)
+        site_layout.addLayout(site_alert_actions)
+        site_actions = QHBoxLayout()
+        self.allow_site_cookies_btn = QPushButton("Allow cookies")
+        self.allow_site_cookies_btn.clicked.connect(lambda: self.set_current_site_cookie_permission("allow"))
+        self.block_site_cookies_btn = QPushButton("Block cookies")
+        self.block_site_cookies_btn.clicked.connect(lambda: self.set_current_site_cookie_permission("deny"))
+        site_actions.addWidget(self.allow_site_cookies_btn)
+        site_actions.addWidget(self.block_site_cookies_btn)
+        site_layout.addLayout(site_actions)
+        clear_site_btn = QPushButton("Clear this site's data")
+        clear_site_btn.setObjectName("panelButton")
+        clear_site_btn.clicked.connect(self.clear_current_site_data)
+        site_layout.addWidget(clear_site_btn)
+        layout.addWidget(site_group)
+
         cookie_policy_group = QGroupBox("Cookies & Consent")
         cookie_policy_layout = QVBoxLayout(cookie_policy_group)
         self.cookie_policy_combo = QComboBox()
@@ -739,7 +1297,27 @@ class BrowserWindow(QMainWindow):
         self.zoom_combo.setCurrentText(f"{self.zoom_level}%" if self.zoom_level in {80, 90, 100, 110, 125, 150} else "100%")
         self.zoom_combo.currentTextChanged.connect(self.set_zoom)
         zoom_layout.addWidget(self.zoom_combo)
+        site_zoom_actions = QHBoxLayout()
+        save_site_zoom = QPushButton("Save for this site")
+        save_site_zoom.clicked.connect(self.save_zoom_for_current_site)
+        reset_site_zoom = QPushButton("Reset site zoom")
+        reset_site_zoom.clicked.connect(self.reset_zoom_for_current_site)
+        site_zoom_actions.addWidget(save_site_zoom)
+        site_zoom_actions.addWidget(reset_site_zoom)
+        zoom_layout.addLayout(site_zoom_actions)
         layout.addWidget(zoom_group)
+
+        startup_group = QGroupBox("Startup Page")
+        startup_layout = QVBoxLayout(startup_group)
+        self.startup_combo = QComboBox()
+        self.startup_combo.addItem("Startpage", "startpage")
+        self.startup_combo.addItem("Restore last session", "restore")
+        self.startup_combo.addItem("Blank page", "blank")
+        startup_index = self.startup_combo.findData(self.settings_data.get("startup_page", "startpage"))
+        self.startup_combo.setCurrentIndex(max(0, startup_index))
+        self.startup_combo.currentIndexChanged.connect(self.set_startup_page)
+        startup_layout.addWidget(self.startup_combo)
+        layout.addWidget(startup_group)
 
         perf_group = QGroupBox("Performance")
         perf_layout = QVBoxLayout(perf_group)
@@ -775,6 +1353,10 @@ class BrowserWindow(QMainWindow):
         for widget in (duplicate_btn, close_others_btn, reopen_btn, suspend_btn):
             widget.setObjectName("panelButton")
             tabs_layout.addWidget(widget)
+        read_btn = QPushButton("Open reading mode")
+        read_btn.clicked.connect(self.open_reading_mode)
+        read_btn.setObjectName("panelButton")
+        tabs_layout.addWidget(read_btn)
         layout.addWidget(tabs_group)
 
         self.download_list = QListWidget()
@@ -786,6 +1368,8 @@ class BrowserWindow(QMainWindow):
         self.spy_list = QListWidget()
         self.cookie_list = QListWidget()
         self.bookmark_list.itemDoubleClicked.connect(lambda item: self.navigate(self.current_tab(), item.data(Qt.ItemDataRole.UserRole)))
+        self.bookmark_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.bookmark_list.customContextMenuRequested.connect(self.open_bookmark_context_menu)
         self.history_list.itemDoubleClicked.connect(lambda item: self.navigate(self.current_tab(), item.data(Qt.ItemDataRole.UserRole)))
         layout.addWidget(self.panel_list("Recent Spy Alerts", self.spy_list))
         layout.addWidget(self.panel_list("Cookie Decisions", self.cookie_list))
@@ -822,7 +1406,7 @@ class BrowserWindow(QMainWindow):
 
         clear_btn = QPushButton("Clear cookies, cache, history")
         clear_btn.setObjectName("panelButton")
-        clear_btn.clicked.connect(self.clear_ghost_data)
+        clear_btn.clicked.connect(lambda: self.clear_ghost_data(confirm=True))
         layout.addWidget(clear_btn)
         layout.addStretch(1)
         scroll.setWidget(panel)
@@ -840,7 +1424,7 @@ class BrowserWindow(QMainWindow):
         layout.addWidget(list_widget)
         return group
 
-    def cookie_filter(self, request) -> bool:
+    def cookie_filter(self, request, temporary: bool = False) -> bool:
         origin_host = request.origin.host().lower()
         first_party_host = request.firstPartyUrl.host().lower()
         top_domain = registrable_domain(first_party_host or origin_host)
@@ -849,19 +1433,24 @@ class BrowserWindow(QMainWindow):
             self.status.showMessage(f"Blocked outside tracking cookie from {registrable_domain(origin_host) or origin_host}", 4500)
             return False
 
-        policy = self.settings_data.get("cookie_policy", "ask")
-        if policy == "allow":
-            return True
-        if policy == "deny":
-            return False
-
         if not top_domain or not same_site(origin_host, top_domain):
             return False
+
+        # Temporary tabs may keep first-party cookies only in their off-the-record
+        # profile; do not consult or write persistent per-site cookie choices.
+        if temporary:
+            return True
 
         decision = self.store.data.setdefault("cookie_permissions", {}).get(top_domain)
         if decision == "allow":
             return True
         if decision == "deny":
+            return False
+
+        policy = self.settings_data.get("cookie_policy", "ask")
+        if policy == "allow":
+            return True
+        if policy == "deny":
             return False
 
         if top_domain not in self.pending_cookie_prompts:
@@ -881,10 +1470,20 @@ class BrowserWindow(QMainWindow):
 
     def show_next_cookie_notice(self) -> None:
         if self.active_cookie_prompt or not self.cookie_prompt_queue:
+            if self.active_cookie_prompt:
+                return
+            if self.pending_privacy_alerts:
+                alerts = self.pending_privacy_alerts[:5]
+                remaining = len(self.pending_privacy_alerts) - len(alerts)
+                self.pending_privacy_alerts.clear()
+                message = "Privacy alerts:\n" + "\n".join(alerts)
+                if remaining:
+                    message += f"\n…and {remaining} more. Review Recent Spy Alerts in Ghost Control."
+                self.show_privacy_notice(message)
             return
         self.active_cookie_prompt = self.cookie_prompt_queue.pop(0)
         self.show_privacy_notice(
-            f"{self.active_cookie_prompt} wants to store first-party cookies. Choose whether to allow or block cookies for this site. Other privacy alerts will appear here too.",
+            f"{self.active_cookie_prompt} wants to store first-party cookies. Choose whether to allow or block cookies for this site.",
             cookie_decision=True,
         )
 
@@ -897,6 +1496,7 @@ class BrowserWindow(QMainWindow):
         permissions[domain] = "allow" if allow else "deny"
         self.store.save()
         self.update_security_chips()
+        self.refresh_current_site_controls()
         if allow:
             self.status.showMessage(f"Cookies approved for {domain}. Reload the page if login or cart features need cookies.", 7000)
         else:
@@ -906,15 +1506,14 @@ class BrowserWindow(QMainWindow):
         QTimer.singleShot(0, self.show_next_cookie_notice)
 
     def show_privacy_notice(self, message: str, cookie_decision: bool = False) -> None:
-        if cookie_decision is False and self.active_cookie_prompt:
+        if not cookie_decision and self.active_cookie_prompt:
+            if message not in self.pending_privacy_alerts:
+                self.pending_privacy_alerts.append(message)
+            return
+        if not cookie_decision and self.privacy_notice.isVisible() and not self.cookie_allow_btn.isVisible():
             current = self.privacy_notice_label.text()
             if message not in current:
                 self.privacy_notice_label.setText(f"{current}\n{message}" if current else message)
-            self.cookie_allow_btn.setVisible(True)
-            self.cookie_deny_btn.setVisible(True)
-            self.cookie_allow_all_btn.setVisible(True)
-            self.notice_dismiss_btn.setVisible(False)
-            self.privacy_notice.show()
             return
         self.privacy_notice_label.setText(message)
         self.cookie_allow_btn.setVisible(cookie_decision)
@@ -930,6 +1529,7 @@ class BrowserWindow(QMainWindow):
         self.settings_data["cookie_policy"] = policy if policy in {"ask", "allow", "deny"} else "ask"
         self.store.save()
         self.update_security_chips()
+        self.refresh_current_site_controls()
         self.status.showMessage("Cookie preference updated for all sites. Third-party cookies remain blocked.", 3500)
 
     def allow_all_first_party_cookies(self) -> None:
@@ -967,8 +1567,13 @@ class BrowserWindow(QMainWindow):
             zoom = int(label.rstrip("%"))
         except ValueError:
             zoom = 100
-        self.zoom_level = zoom
-        self.settings_data["zoom"] = zoom
+        domain = self.site_for_tab(self.current_tab())
+        site_zoom = self.settings_data.setdefault("site_zoom", {})
+        if domain in site_zoom:
+            site_zoom[domain] = zoom
+        else:
+            self.zoom_level = zoom
+            self.settings_data["zoom"] = zoom
         self.store.save()
         self.apply_engine_settings()
         self.status.showMessage(f"Page zoom set to {zoom}%", 2200)
@@ -985,6 +1590,7 @@ class BrowserWindow(QMainWindow):
         self.store.save()
         self.apply_engine_settings()
         self.update_security_chips()
+        self.refresh_current_site_controls()
         self.suspend_inactive_tabs()
 
     def toggle_speed_mode(self) -> None:
@@ -1014,14 +1620,21 @@ class BrowserWindow(QMainWindow):
         settings.setAttribute(QWebEngineSettings.WebAttribute.WebGLEnabled, bool(self.settings_data.get("allow_webgl", False)))
         settings.setAttribute(QWebEngineSettings.WebAttribute.ReadingFromCanvasEnabled, not self.speed_mode)
         settings.setAttribute(QWebEngineSettings.WebAttribute.ScrollAnimatorEnabled, not self.speed_mode)
-        tab.setZoomFactor(self.zoom_level / 100)
+        domain = self.site_for_tab(tab)
+        zoom = self.settings_data.get("site_zoom", {}).get(domain, self.zoom_level)
+        tab.setZoomFactor(int(zoom) / 100)
 
     def update_security_chips(self) -> None:
         self.speed_chip.setText("Speed: On" if self.speed_mode else "Speed: Off")
         self.blocked_chip.setText(f"Blocked: {self.blocked_count}")
-        self.spy_chip.setText(f"Spy alerts: {len(self.store.data.get('spy_alerts', []))}")
+        current = self.current_tab() if hasattr(self, "tabs") else None
+        alert_count = len(self.store.data.get("spy_alerts", []))
+        if current and current.is_temporary:
+            profile_id = id(current.profile)
+            alert_count = sum(1 for entry in self.temporary_spy_alerts if entry.get("profile_id") == profile_id)
+        self.spy_chip.setText(f"Spy alerts: {alert_count}")
         self.tracker_status.setText(f"Trackers blocked: {self.blocked_count}")
-        self.spy_status.setText(f"Spy alerts: {len(self.store.data.get('spy_alerts', []))}")
+        self.spy_status.setText(f"Spy alerts: {alert_count}")
         self.tor_status.setText(f"Tor: {TOR_ENDPOINT[0]}:{TOR_ENDPOINT[1]}" if TOR_ENDPOINT else "Tor: standby")
         permissions = self.store.data.get("cookie_permissions", {})
         allowed = sum(1 for value in permissions.values() if value == "allow")
@@ -1030,18 +1643,58 @@ class BrowserWindow(QMainWindow):
         policy_label = {"ask": "ask per site", "allow": "allow first-party", "deny": "block all"}.get(policy, "ask per site")
         self.cookie_status.setText(f"Cookies: {policy_label} ({allowed} approved, {denied} declined)")
 
-    def notify_spy_attempt(self, host: str, detail: str) -> None:
-        domain = registrable_domain(host) or host or "unknown site"
-        message = f"Ghost Guard blocked a spying attempt from {domain}"
+    def record_resource_block(self) -> None:
+        self.blocked_count += 1
+        self.update_security_chips()
+
+    def notify_spy_attempt(
+        self,
+        host: str,
+        detail: str,
+        persist: bool = True,
+        site_host: str = "",
+        temporary_profile: QWebEngineProfile | None = None,
+    ) -> None:
+        blocked_host = (host or "unknown host").lower()
+        current = self.current_tab()
+        if not site_host and current:
+            site_host = current.url().host().lower()
+        domain = registrable_domain(site_host) or site_host.lower() or "unknown site"
+        safe_detail = detail[:100] if detail.startswith("Permission request blocked:") else "Known tracker request blocked"
+        message = f"Ghost Guard blocked a request from {blocked_host} for {domain}"
         self.status.showMessage(message, 8000)
-        self.privacy_chip.setText("Ghost Guard: Spy blocked")
-        alerts = self.store.data.setdefault("spy_alerts", [])
-        entry = {"site": domain, "detail": detail[:180]}
-        if not alerts or alerts[0] != entry:
-            alerts.insert(0, entry)
-            self.store.data["spy_alerts"] = alerts[:50]
-            self.store.save()
-            self.refresh_lists()
+        self.privacy_chip.setText("Temporary session · data not saved" if current and current.is_temporary else "Ghost Guard: Spy blocked")
+        self.blocked_count += 1
+        entry = {
+            "id": uuid.uuid4().hex,
+            "site": domain,
+            "host": blocked_host,
+            "detail": safe_detail,
+        }
+        if persist:
+            alerts = self.store.data.setdefault("spy_alerts", [])
+            duplicate = any(
+                alert.get("site") == domain and alert.get("host") == blocked_host and alert.get("detail") == safe_detail
+                for alert in alerts[:3]
+            )
+            if not duplicate:
+                alerts.insert(0, entry)
+                self.store.data["spy_alerts"] = alerts[:50]
+                self.store.save()
+                self.refresh_lists()
+        else:
+            profile = temporary_profile or (current.profile if current and current.is_temporary else None)
+            profile_id = id(profile) if profile is not None else 0
+            entry["profile_id"] = profile_id
+            duplicate = any(
+                alert.get("profile_id") == profile_id and alert.get("site") == domain
+                and alert.get("host") == blocked_host and alert.get("detail") == safe_detail
+                for alert in self.temporary_spy_alerts[-3:]
+            )
+            if not duplicate:
+                self.temporary_spy_alerts.insert(0, entry)
+                self.temporary_spy_alerts = self.temporary_spy_alerts[:50]
+        self.refresh_current_site_controls()
         self.update_security_chips()
         if domain not in self.notified_spy_hosts:
             self.notified_spy_hosts.add(domain)
@@ -1052,10 +1705,66 @@ class BrowserWindow(QMainWindow):
     def update_session_ui(self) -> None:
         if hasattr(self, "tabs_chip"):
             self.tabs_chip.setText(f"Tabs: {self.tabs.count()}")
+        current = self.current_tab() if hasattr(self, "tabs") else None
+        if hasattr(self, "privacy_chip"):
+            self.privacy_chip.setText("Temporary session · data not saved" if current and current.is_temporary else "Ghost Guard: On")
 
-    def add_tab(self, url: str, switch: bool = True) -> BrowserTab:
-        tab = BrowserTab(self)
-        index = self.tabs.addTab(tab, "New")
+    def create_temporary_profile(self) -> QWebEngineProfile:
+        # An unnamed profile is off-the-record: cookies and cache are memory-only.
+        profile = QWebEngineProfile(self)
+        profile.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies)
+        profile.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
+        profile.cookieStore().setCookieFilter(lambda request: self.cookie_filter(request, temporary=True))
+        profile.setUrlRequestInterceptor(PrivacyInterceptor(self, temporary=True, profile=profile))
+        profile.downloadRequested.connect(self.handle_download)
+        self.temporary_profiles.add(profile)
+        return profile
+
+    def build_system_tray(self) -> None:
+        if sys.platform not in {"win32", "linux", "linux2"} or not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        tray = QSystemTrayIcon(self)
+        tray.setIcon(self.windowIcon())
+        tray.setToolTip("Ghost Surfer · local browser")
+        menu = QMenu(self)
+        show_action = menu.addAction("Show Ghost Surfer")
+        show_action.triggered.connect(lambda _checked=False: self.show_from_tray())
+        menu.addAction("Hide window", self.hide)
+        menu.addSeparator()
+        menu.addAction("New tab", lambda: self.add_tab(HOME_URL, switch=True))
+        menu.addAction("New temporary session", lambda _checked=False: self.open_temporary_session())
+        menu.addSeparator()
+        menu.addAction("Clear browsing data…", lambda _checked=False: self.clear_ghost_data(confirm=True))
+        menu.addSeparator()
+        menu.addAction("Quit Ghost Surfer", lambda: QApplication.instance().quit())
+        tray.setContextMenu(menu)
+        tray.activated.connect(self.on_tray_activated)
+        tray.show()
+        self.tray_icon = tray
+
+    def show_from_tray(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if reason in {QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick}:
+            if self.isVisible():
+                self.hide()
+            else:
+                self.show_from_tray()
+
+    def open_temporary_session(self) -> BrowserTab:
+        tab = self.add_tab(HOME_URL, switch=True, temporary=True)
+        self.status.showMessage("Temporary session started. First-party cookies work only in memory. Cookies, cache, and history clear when its last tab closes; downloaded files remain in the folder you chose.", 7500)
+        return tab
+
+    def add_tab(self, url: str, switch: bool = True, temporary: bool = False, profile: QWebEngineProfile | None = None) -> BrowserTab:
+        if temporary and profile is None:
+            profile = self.create_temporary_profile()
+        selected_profile = profile or self.profile
+        tab = BrowserTab(self, selected_profile, temporary=temporary)
+        index = self.tabs.addTab(tab, "Temporary · New" if temporary else "New")
         self.tabs.setTabToolTip(index, url)
         if switch:
             self.tabs.setCurrentIndex(index)
@@ -1074,12 +1783,23 @@ class BrowserWindow(QMainWindow):
         widget = self.tabs.widget(index)
         if isinstance(widget, BrowserTab):
             url = self.display_url(widget.url())
-            if url.startswith(("http://", "https://")):
+            if not widget.is_temporary and url.startswith(("http://", "https://")):
                 self.closed_tabs.append(url)
                 self.closed_tabs = self.closed_tabs[-20:]
+            profile = widget.profile if widget.is_temporary else None
+        else:
+            profile = None
         self.tabs.removeTab(index)
         if widget:
             widget.deleteLater()
+        if profile and not any(
+            isinstance(self.tabs.widget(tab_index), BrowserTab) and self.tabs.widget(tab_index).profile is profile
+            for tab_index in range(self.tabs.count())
+        ):
+            self.temporary_profiles.discard(profile)
+            profile_id = id(profile)
+            self.temporary_spy_alerts = [entry for entry in self.temporary_spy_alerts if entry.get("profile_id") != profile_id]
+            QTimer.singleShot(0, profile.deleteLater)
         self.update_session_ui()
 
     def sync_current_tab(self) -> None:
@@ -1088,6 +1808,7 @@ class BrowserWindow(QMainWindow):
             return
         self.address.setText(self.display_url(tab.url()))
         self.update_navigation_state(tab)
+        self.refresh_current_site_controls()
         self.update_session_ui()
         if self.speed_mode:
             self.suspend_inactive_tabs()
@@ -1110,6 +1831,9 @@ class BrowserWindow(QMainWindow):
             self.status.showMessage("Loading stopped", 1800)
 
     def navigate(self, tab: BrowserTab, text: str) -> None:
+        if text == "about:blank":
+            tab.setUrl(QUrl("about:blank"))
+            return
         if text == DASHBOARD_URL:
             tab.setHtml(self.home_html(), QUrl("https://ghostsurfer.local/"))
             return
@@ -1158,16 +1882,29 @@ class BrowserWindow(QMainWindow):
         tab = self.current_tab()
         if not tab:
             return
-        self.store.add_bookmark(tab.title(), self.display_url(tab.url()))
+        if tab.is_temporary:
+            self.status.showMessage("Bookmarks are saved in your regular profile; leave the temporary session to save this page.", 5000)
+            return
+        folders = sorted({item.get("folder", "Unfiled") for item in self.store.data.get("bookmarks", [])} | {"Unfiled"})
+        folder, ok = QInputDialog.getItem(self, "Save Bookmark", "Folder:", folders, editable=True)
+        if not ok:
+            return
+        result = self.store.add_bookmark(tab.title(), self.display_url(tab.url()), folder.strip() or "Unfiled")
         self.refresh_lists()
-        self.status.showMessage("Bookmark saved", 2200)
+        message = {
+            "added": "Bookmark saved",
+            "updated": "Bookmark moved or updated",
+            "unchanged": "Bookmark is already saved in that folder",
+            "invalid": "This page cannot be bookmarked",
+        }.get(result, "Bookmark updated")
+        self.status.showMessage(message, 2500)
 
     def clear_ghost_data(self, confirm: bool = True) -> None:
         if confirm:
             answer = QMessageBox.question(
                 self,
                 "Clear browsing data?",
-                "This clears cookies, cache, history, saved cookie choices, and Ghost Guard alerts. Bookmarks stay saved.",
+                "This clears cookies, cache, history, saved cookie choices, and Ghost Guard alerts. It also removes any tamper-recovery copy. Bookmarks stay saved.",
                 QMessageBox.StandardButton.Cancel | QMessageBox.StandardButton.Yes,
                 QMessageBox.StandardButton.Cancel,
             )
@@ -1175,6 +1912,10 @@ class BrowserWindow(QMainWindow):
                 return
         self.profile.cookieStore().deleteAllCookies()
         self.profile.clearHttpCache()
+        for temporary_profile in tuple(self.temporary_profiles):
+            temporary_profile.cookieStore().deleteAllCookies()
+            temporary_profile.clearHttpCache()
+        self.temporary_spy_alerts.clear()
         self.store.data["history"] = []
         self.store.data["cookie_permissions"] = {}
         self.store.data["spy_alerts"] = []
@@ -1184,9 +1925,17 @@ class BrowserWindow(QMainWindow):
         self.hide_privacy_notice()
         self.notified_spy_hosts.clear()
         self.store.save()
+        backup_removed = self.store.remove_tamper_backup()
         self.refresh_lists()
         self.update_security_chips()
-        self.status.showMessage("Cookies, cache, history, cookie choices, and alerts cleared", 4200)
+        if backup_removed:
+            self.status.showMessage("Cookies, cache, history, cookie choices, alerts, and any tamper-recovery copy cleared", 5200)
+        else:
+            QMessageBox.warning(
+                self,
+                "Recovery copy could not be removed",
+                f"The browsing data was cleared, but Ghost Surfer could not remove its tamper-recovery copy. Close Ghost Surfer and remove this file manually:\n\n{self.store.tamper_backup_path}",
+            )
 
     def open_dashboard(self) -> None:
         tab = self.current_tab()
@@ -1233,12 +1982,15 @@ class BrowserWindow(QMainWindow):
         if not hasattr(self, "bookmark_list"):
             return
         self.bookmark_list.clear()
-        for item in self.store.data.get("bookmarks", [])[:30]:
-            list_item = QListWidgetItem(item.get("title") or item.get("url", "Bookmark"))
+        for item in self.store.data.get("bookmarks", []):
+            title = item.get("title") or item.get("url", "Bookmark")
+            folder = item.get("folder", "Unfiled")
+            list_item = QListWidgetItem(f"{folder} · {title}")
             list_item.setData(Qt.ItemDataRole.UserRole, item.get("url", ""))
+            list_item.setToolTip(item.get("url", ""))
             self.bookmark_list.addItem(list_item)
         self.history_list.clear()
-        for item in self.store.data.get("history", [])[:30]:
+        for item in self.store.data.get("history", []):
             list_item = QListWidgetItem(item.get("title") or item.get("url", "History"))
             list_item.setData(Qt.ItemDataRole.UserRole, item.get("url", ""))
             self.history_list.addItem(list_item)
@@ -1260,8 +2012,10 @@ class BrowserWindow(QMainWindow):
             self.spy_list.clear()
             for item in self.store.data.get("spy_alerts", [])[:30]:
                 site = item.get("site", "unknown site")
+                host = item.get("host")
                 detail = item.get("detail", "Blocked tracking or permission attempt")
-                self.spy_list.addItem(f"{site}: {detail}")
+                blocked_host = f" — {host}" if host and host != site else ""
+                self.spy_list.addItem(f"{site}{blocked_host}: {detail}; blocked by Ghost Surfer")
 
     def forget_selected_cookie_decision(self) -> None:
         item = self.cookie_list.currentItem() if hasattr(self, "cookie_list") else None
@@ -1299,15 +2053,20 @@ class BrowserWindow(QMainWindow):
         bookmarks = self.store.data.get("bookmarks", [])
         history = self.store.data.get("history", [])
         if bookmarks:
-            bookmark_menu = menu.addMenu("Bookmarks")
-            for item in bookmarks[:20]:
-                action = QAction(item.get("title", item.get("url", "Bookmark")), self)
-                action.triggered.connect(lambda _checked=False, u=item.get("url", ""): self.navigate(self.current_tab(), u))
-                bookmark_menu.addAction(action)
+            bookmark_root = menu.addMenu("Bookmarks")
+            folders = {}
+            for item in bookmarks:
+                folders.setdefault(item.get("folder", "Unfiled"), []).append(item)
+            for folder, entries in sorted(folders.items()):
+                bookmark_menu = bookmark_root.addMenu(folder)
+                for item in entries:
+                    action = QAction(item.get("title", item.get("url", "Bookmark")), self)
+                    action.triggered.connect(lambda _checked=False, u=item.get("url", ""): self.navigate(self.current_tab(), u))
+                    bookmark_menu.addAction(action)
         else:
             menu.addAction("No bookmarks yet").setEnabled(False)
         if history:
-            history_menu = menu.addMenu("Recent")
+            history_menu = menu.addMenu(f"Recent history (up to {min(len(history), 20)})")
             for item in history[:20]:
                 action = QAction(item.get("title", item.get("url", "History")), self)
                 action.triggered.connect(lambda _checked=False, u=item.get("url", ""): self.navigate(self.current_tab(), u))
@@ -1436,7 +2195,8 @@ class BrowserWindow(QMainWindow):
         if self.sender() is not self.current_tab():
             return
         self.progress_label.setText(f"{progress}%")
-        self.privacy_chip.setText("Ghost Guard: Working")
+        tab = self.current_tab()
+        self.privacy_chip.setText("Temporary session · data not saved" if tab and tab.is_temporary else "Ghost Guard: Working")
 
     def on_load_finished(self, ok: bool) -> None:
         tab = self.sender()
@@ -1444,11 +2204,15 @@ class BrowserWindow(QMainWindow):
             return
         if tab is self.current_tab():
             self.update_navigation_state(tab)
-        self.store.add_history(tab.title(), self.display_url(tab.url()))
-        self.refresh_lists()
+        if not tab.is_temporary:
+            self.store.add_history(tab.title(), self.display_url(tab.url()))
+            self.refresh_lists()
         if tab is self.current_tab():
             self.progress_label.setText("Ready" if ok else "Load failed")
-            self.privacy_chip.setText("Ghost Guard: On" if ok else "Ghost Guard: Check page")
+            if tab.is_temporary:
+                self.privacy_chip.setText("Temporary session · data not saved")
+            else:
+                self.privacy_chip.setText("Ghost Guard: On" if ok else "Ghost Guard: Check page")
             self.progress_timer.start(2500)
 
     def on_url_changed(self, url: QUrl) -> None:
@@ -1460,12 +2224,17 @@ class BrowserWindow(QMainWindow):
             self.address.setText(self.display_url(url))
             self.update_navigation_state(tab)
             self.update_page_security_state(url)
+            self.refresh_current_site_controls()
+        if isinstance(tab, BrowserTab):
+            site_zoom = self.settings_data.get("site_zoom", {})
+            tab.setZoomFactor(int(site_zoom.get(self.site_for_tab(tab), self.zoom_level)) / 100)
 
     def on_title_changed(self, title: str) -> None:
         tab = self.sender()
         index = self.tabs.indexOf(tab)
         if index >= 0:
-            self.tabs.setTabText(index, (title or "New")[:28])
+            label = (title or "New")[:28]
+            self.tabs.setTabText(index, f"Temp · {label}" if isinstance(tab, BrowserTab) and tab.is_temporary else label)
         if tab == self.current_tab():
             self.setWindowTitle(f"{title or APP_NAME} - {APP_NAME}")
 
@@ -1474,6 +2243,10 @@ class BrowserWindow(QMainWindow):
         self.forward_btn.setEnabled(tab.history().canGoForward())
 
     def update_page_security_state(self, url: QUrl) -> None:
+        tab = self.current_tab()
+        if tab and tab.is_temporary:
+            self.privacy_chip.setText("Temporary session · data not saved")
+            return
         scheme = url.scheme().lower()
         if scheme == "https":
             self.privacy_chip.setText("Ghost Guard: Secure page")
@@ -1483,7 +2256,18 @@ class BrowserWindow(QMainWindow):
             self.privacy_chip.setText("Ghost Guard: Local page")
 
     def closeEvent(self, event) -> None:
-        if bool(self.settings_data.get("ghost_cleanup_on_close", False)):
+        urls = []
+        for index in range(self.tabs.count()):
+            tab = self.tabs.widget(index)
+            if isinstance(tab, BrowserTab):
+                url = self.display_url(tab.url())
+                if not tab.is_temporary and url.startswith(("http://", "https://")):
+                    urls.append(url)
+        restore_enabled = self.settings_data.get("startup_page") == "restore"
+        cleanup_on_close = bool(self.settings_data.get("ghost_cleanup_on_close", False))
+        self.settings_data["restore_session"] = urls[:30] if restore_enabled and not cleanup_on_close else []
+        self.store.save()
+        if cleanup_on_close:
             self.clear_ghost_data(confirm=False)
         super().closeEvent(event)
 
@@ -1815,7 +2599,7 @@ class BrowserWindow(QMainWindow):
                 font-weight: 700;
                 padding: 2px 0;
             }
-            QPushButton#noticeAllowButton, QPushButton#noticeDenyButton, QPushButton#noticeDismissButton {
+            QPushButton#noticeAllowButton, QPushButton#noticeDenyButton, QPushButton#noticeDismissButton, QPushButton#noticeGlobalPolicyButton {
                 border-radius: 3px;
                 padding: 6px 10px;
                 font-weight: 800;
@@ -1830,8 +2614,14 @@ class BrowserWindow(QMainWindow):
                 color: #dff4ff;
                 border: 1px solid #54728f;
             }
+            QPushButton#noticeGlobalPolicyButton {
+                background: #263149;
+                color: #e8e5ff;
+                border: 1px solid #857ab9;
+            }
             QPushButton#noticeAllowButton:hover { background: #38a9e6; }
             QPushButton#noticeDenyButton:hover, QPushButton#noticeDismissButton:hover { background: #243c55; }
+            QPushButton#noticeGlobalPolicyButton:hover { background: #3a4563; }
             #progressLabel {
                 color: #dff4ff;
                 padding-right: 10px;

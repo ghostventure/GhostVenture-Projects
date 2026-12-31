@@ -122,6 +122,10 @@
             "value": "nosniff"
           },
           {
+            "key": "Strict-Transport-Security",
+            "value": "max-age=31536000"
+          },
+          {
             "key": "X-Frame-Options",
             "value": "DENY"
           },
@@ -138,12 +142,6 @@
             "value": "default-src 'self'; img-src 'self' data:; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' mailto:; frame-ancestors 'none'; upgrade-insecure-requests"
           }
         ]
-      }
-    ],
-    "rewrites": [
-      {
-        "source": "**",
-        "destination": "/index.html"
       }
     ]
   }

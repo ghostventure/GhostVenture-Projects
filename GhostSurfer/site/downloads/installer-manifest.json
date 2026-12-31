@@ -118,7 +118,7 @@
           "name": "Ghost Surfer Installation Manager for Mac",
           "url": "downloads/managers/macos/Ghost-Surfer-Install-Manager-macOS-1.0.zip",
           "format": "zip",
-          "sha256": "4ee816d52429e7803507454e713775b91694120aea2e9cd6d8561264ac65b33c",
+          "sha256": "9ce2d56930af2f6b21764b091ebde4790bc31d9b95652064a1495663da8e1bb7",
           "architectures": [
             "x86_64"
           ],
@@ -128,7 +128,7 @@
       },
       "releases": [
         {
-          "version": "0.2.4",
+          "version": "0.2.5",
           "minimum": {
             "macOS": "14.0"
           },
@@ -139,9 +139,9 @@
             ]
           },
           "artifact": {
-            "name": "Ghost-Surfer-macOS-0.2.4.pkg",
-            "url": "https://github.com/ghostventure/GhostVenture-Projects/releases/download/v0.2.6/Ghost-Surfer-macOS-0.2.4.pkg",
-            "sha256": "82894ecfcde3bd86c14fa739e01b8b6247d5aa195ff539b203d54654dbc2b28d",
+            "name": "Ghost-Surfer-macOS-0.2.5.pkg",
+            "url": "https://github.com/ghostventure/GhostVenture-Projects/releases/download/v0.2.7/Ghost-Surfer-macOS-0.2.5.pkg",
+            "sha256": "379945fec526ba4cc0dd2352bba8f0fde5dfe95b45c3b82c77a17bbcda5657da",
             "format": "pkg"
           },
           "manager": {

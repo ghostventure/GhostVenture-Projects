@@ -3,10 +3,12 @@
     "private":  true,
     "scripts":  {
                     "prepare:release-assets":  "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-release-assets.ps1",
-                    "deploy":  "npm run prepare:release-assets \u0026\u0026 firebase deploy --only hosting --project ghost-surfer-browser",
-                    "build:desktop":  "py -3 -m PyInstaller --clean -y \"Ghost Surfer.spec\""
+                    "predeploy:hosting":  "python scripts/release_preflight.py --hosting",
+                    "deploy":  "npm run prepare:release-assets \u0026\u0026 npm run predeploy:hosting \u0026\u0026 firebase deploy --only hosting --project ghost-surfer-browser",
+                    "build:desktop":  "py -3 -m PyInstaller --clean -y \"Ghost Surfer.spec\"",
+                    "release:preflight":  "python scripts/release_preflight.py"
                 },
     "devDependencies":  {
-                            "firebase-tools":  "^15.22.4"
+                            "firebase-tools":  "^16.0.1"
                         }
 }
