@@ -1,6 +1,6 @@
 # Ghost Surfer
 
-Ghost Surfer is a Windows browser built with Python, PySide6, and Qt WebEngine. The current browser release is **0.2.6**. DuckDuckGo is the default home page; the address-bar search provider is a separate setting and defaults to Startpage.
+Ghost Surfer is a Windows browser built with Python, PySide6, and Qt WebEngine. The current browser release is **0.2.7**. DuckDuckGo is the default home page; the address-bar search provider is a separate setting and defaults to Startpage.
 
 ## What it includes
 
@@ -12,6 +12,7 @@ Ghost Surfer is a Windows browser built with Python, PySide6, and Qt WebEngine. 
 - **Tab search:** filter open tabs by title or address and narrow results to all, pinned, muted, or grouped tabs with **Ctrl+Shift+A**.
 - **Compatibility and accessibility:** temporary per-site JavaScript and image overrides, interface text sizing, high contrast, reduced browser-scroll motion, and visible keyboard focus.
 - **Recovery and cleanup:** crash-session recovery, browser-data backup and restore, profile reset with an optional bookmark keep, cookie/cache controls, and download management.
+- **Named profiles and archives:** choose or create a local profile at startup; named profiles keep separate settings, bookmarks, history, privacy choices, and website data. Export an account-encrypted `.gsvault` archive or a readable JSON backup. Archives exclude website cookies and cache.
 - **Optional Personal Data Vault:** store names, addresses, phone numbers, usernames, and passwords in a Windows account-encrypted module. It can be selected during install or toggled in Settings; credit cards are not stored.
 - **Personal data consent guard:** pause common sensitive HTML form submissions, show each requested field, and send only the fields the user selects. Optional monthly RDAP registration checks provide risk signals without claiming to verify a company's identity.
 - **Optional local extensions:** import Manifest V3 packages from a local ZIP or unpacked folder, review their declared permissions, then explicitly enable or remove them in **Ghost Control > Extensions**. Extension mode uses a separate persistent browser profile and is off by default; switching modes requires a restart. This is Qt WebEngine MV3 support, not Chrome Web Store or native-messaging compatibility.
@@ -28,7 +29,7 @@ For operating instructions, see the [Ghost Surfer User Guide](docs/USER_GUIDE.md
 
 ## Install the current package
 
-Download the current Windows ZIP from the [Ghost Surfer website](https://ghost-surfer-browser.web.app/), extract it, and run **GS Install Manager.exe**. Choose **Install**. The manager checks the Windows version, architecture, package files, disk space, and Microsoft Visual C++ runtime. It asks for consent before downloading a required Visual C++ component. Ghost Surfer installs per user under `%LOCALAPPDATA%\Programs\Ghost Surfer`; browser profile data stays under `%LOCALAPPDATA%\GhostSurferLocal\Ghost Surfer`.
+Download the Windows 0.2.7 ZIP from the [Ghost Surfer website](https://ghost-surfer-browser.web.app/), extract it, and run **GS Install Manager.exe**. Choose **Install**. The manager checks the Windows version, architecture, package files, disk space, and Microsoft Visual C++ runtime. It asks for consent before downloading a required Visual C++ component. Ghost Surfer installs per user under `%LOCALAPPDATA%\Programs\Ghost Surfer`; browser profile data stays under `%LOCALAPPDATA%\GhostSurferLocal\Ghost Surfer`.
 
 The manager's **Update** action uses the bundled or selected local package. The browser's **General → Ghost Surfer Updates** control checks GitHub releases. A release must contain a compatible Ghost Surfer package with verifiable integrity data before the browser will stage it.
 
